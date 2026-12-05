@@ -2,11 +2,11 @@
 """main_utils.py — автоопределение CUDA/cu-версии и установка зависимостей.
 
 Поддерживаемые GPU:
-    - RTX 50xx Series (Blackwell, sm120) -> CUDA 13.2+
-    - RTX 40xx (Ada, sm89) -> CUDA 12.4+
-    - RTX 30xx (Ampere, sm86) -> CUDA 12.1+
-    - RTX 20xx (Turing, sm75) -> CUDA 11.8+
-    - GTX 10xx (Pascal, sm61) -> CUDA 11.3+
+    - RTX 50xx Series (Blackwell, sm_120) -> CUDA 13.2+ (cu132)
+    - CPU fallback -> cpu
+
+Примечание: проект заточен под Blackwell (sm_120) + CUDA 13.2.
+Для других GPU можно добавить backend'ы в TORCH_VERSIONS.
 """
 from __future__ import annotations
 
@@ -107,7 +107,10 @@ def install_dependencies(venv_python: str, backend: str, verbose: bool = True) -
             pip_cmd += ["--extra-index-url", PYTORCH_INDEX]
         # torch/torchvision устанавливаем отдельно с правильным cu-backend
         torch_pkg, torchvision_pkg = get_torch_packages(backend)
-        pip_cmd_extra = [venv_python, "-m", "pip", "install", torch_pkg, torchvision_pkg]
+        pip_cmd_extra = [
+            venv_python, "-m", "pip", "install",
+            f"torch=={torch_pkg}", f"torchvision=={torchvision_pkg}",
+        ]
         if backend != "cpu":
             pip_cmd_extra += ["--extra-index-url", PYTORCH_INDEX]
 
@@ -117,8 +120,11 @@ def install_dependencies(venv_python: str, backend: str, verbose: bool = True) -
         if result.returncode != 0:
             if verbose:
                 print("[WARN] torch/torchvision install failed, trying without versions...")
-            subprocess.run([venv_python, "-m", "pip", "install", torch_pkg.split("==")[0],
-                            torchvision_pkg.split("==")[0], "--extra-index-url", PYTORCH_INDEX])
+            subprocess.run([
+                venv_python, "-m", "pip", "install",
+                f"torch=={torch_pkg}", f"torchvision=={torchvision_pkg}",
+                "--extra-index-url", PYTORCH_INDEX,
+            ])
 
         if verbose:
             print("[INFO] pip install -r requirements.txt ...")
@@ -192,7 +198,7 @@ def print_gpu_info():
         for i in range(torch.cuda.device_count()):
             prop = torch.cuda.get_device_properties(i)
             major, minor = prop.major, prop.minor
-            sm = f"sm{major}{minor * 10}"
+            sm = f"sm_{major}{minor}"
             cuda_req = "cu132" if major >= 9 else "cpu"
             print(f"  GPU{i}: {prop.name}  ({sm}) -> {cuda_req}")
             print(f"         VRAM: {prop.total_memory / 1024**3:.1f} GB")

@@ -31,7 +31,7 @@ from monitor import SystemMonitor
 from main_utils import detect_cuda_backend, get_torch_packages, ensure_venv, install_dependencies, print_gpu_info
 from colors import (
     project_logo, banner, section, success, error, warning, info,
-    separator, Colors
+    separator, Colors, cpu_info, ram_info, vram_info,
 )
 
 # ====== КОНСТАНТЫ ======
@@ -212,7 +212,7 @@ def print_system_status():
     if gpu["available"]:
         info(f"GPU: {gpu['name']}")
     for i in range(torch.cuda.device_count()):
-        vram = monitor.get_vram_info()
+        vram = SystemMonitor(f"cuda:{i}").get_vram_info()
         vram_info(vram['allocated_gb'], vram['total_gb'])
 
 

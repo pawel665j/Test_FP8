@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import json
-import os
 import time
 from collections import Counter
 from pathlib import Path
@@ -88,16 +87,6 @@ HF_REPO_MAP = {
     "sd15": "runwayml/stable-diffusion-v1-5",
     "sd3": "stabilityai/stable-diffusion-3.5-large",
 }
-
-# Компоненты, которые должны быть в кэше для offline-загрузки
-HF_COMPONENTS = [
-    "model_index.json",
-    "transformer/config.json",
-    "scheduler",
-    "tokenizer",
-    "vae",
-    "text_encoder",
-]
 
 
 # ── Quant recipe (логика из probe_recipes.classify, встроена без import-side-effect) ──
