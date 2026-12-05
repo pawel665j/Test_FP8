@@ -303,6 +303,11 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     model_path, _, _ = filtered[m_idx]
     info(f"Выбрана: {model_path.name}")
 
+    # ── Pre-flight verdict: архитектура + загрузчик + предупреждение ──
+    section("PRE-FLIGHT VERDICT", "🔬")
+    from model_test import probe_one
+    probe_one(model_path)
+
     # 2. Выбор конфига
     configs_dir = Path("configs")
     prefix = "flux2" if model_type == "FLUX 2" else "krea"

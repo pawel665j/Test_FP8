@@ -25,7 +25,7 @@ from colors import (
     section, info, warning, success, error, timing,
     separator, file_saved, cprint, banner, Colors,
 )
-from model_detector import probe_file, probe_gpu, detect_model_format, read_header
+from model_detector import probe_file, probe_gpu, detect_model_format, read_header, detect_model_type
 
 
 # ── Вердикт: model_type → загрузчик / пайплайн / TE ──────────────────────────
@@ -137,53 +137,30 @@ def estimate_bf16_gb(entry: dict) -> float:
     return disk
 
 
-# ── Проверка HF-компонентов в кэше ──────────────────────────────────────────
+# ── Проверка HF-компонентов в кэше (try_to_load_from_cache) ─────────────────
 def check_hf_cache(repo_id: str) -> dict:
-    """Проверяет, есть ли компоненты HF-репо в локальном кэше.
+    """Есть ли в кэше HF конфиги репо (для offline from_pretrained). Без сети.
 
     Returns:
-        dict с полями:
-            ready: bool — все компоненты в кэше
-            missing: list[str] — отсутствующие компоненты
-            cached: list[str] — найденные компоненты
-            cache_dir: str — путь к кэшу
+        dict {filename: True/False}
     """
-    result = {"ready": False, "missing": [], "cached": [], "cache_dir": "", "repo_id": repo_id}
+    try:
+        from huggingface_hub import try_to_load_from_cache
+    except ImportError:
+        return {"error": "huggingface_hub < 0.12"}
 
-    # HF кэш: ~/.cache/huggingface/hub/
-    home = Path.home()
-    hf_cache = home / ".cache" / "huggingface" / "hub"
-
-    if not hf_cache.is_dir():
-        result["missing"] = list(HF_COMPONENTS)
-        return result
-
-    result["cache_dir"] = str(hf_cache)
-
-    # Находим папку репо (имя в формате ab+cd+efgh...)
-    repo_name = repo_id.replace("/", "--")
-    cache_subdirs = [d for d in hf_cache.iterdir() if d.is_dir()]
-
-    found_repo = None
-    for d in cache_subdirs:
-        if repo_name in d.name or repo_name.replace("--", "/") in d.name:
-            found_repo = d
-            break
-
-    if not found_repo:
-        result["missing"] = list(HF_COMPONENTS)
-        return result
-
-    # Проверяем каждый компонент
-    for comp in HF_COMPONENTS:
-        comp_path = found_repo / comp
-        if comp_path.exists():
-            result["cached"].append(comp)
-        else:
-            result["missing"].append(comp)
-
-    result["ready"] = len(result["missing"]) == 0
-    return result
+    need = [
+        "model_index.json",
+        "transformer/config.json",
+        "text_encoder/config.json",
+        "vae/config.json",
+        "tokenizer/tokenizer_config.json",
+        "scheduler/scheduler_config.json",
+    ]
+    return {
+        f: isinstance(try_to_load_from_cache(repo_id, f), str)
+        for f in need
+    }
 
 
 def print_hf_cache_status(repo_id: str):
@@ -191,25 +168,17 @@ def print_hf_cache_status(repo_id: str):
     section("HF CACHE CHECK", "🤗")
     info(f"Repo: {repo_id}")
 
-    status = check_hf_cache(repo_id)
-
-    if not status["cache_dir"]:
-        warning("HF кэш не найден (~/.cache/huggingface/hub)")
-        info("Нужен интернет для одноразового download компонентов:")
-        info("  python download_klein_components.py")
+    cache = check_hf_cache(repo_id)
+    if "error" in cache:
+        warning(f"HF cache check: {cache['error']}")
         return
 
-    info(f"Cache dir: {status['cache_dir']}")
-    info(f"Repo found in cache: {'YES' if status['cached'] else 'NO'}")
-
-    if status["ready"]:
-        success("✅ Все компоненты в кэше — offline-загрузка готова")
+    missing = [k for k, ok in cache.items() if not ok]
+    if missing:
+        warning(f"Offline-загрузка упадёт: нет в кэше {missing}")
+        info("Запусти download_klein_components.py (snapshot_download с allow_patterns).")
     else:
-        warning(f"⚠️ Отсутствует {len(status['missing'])} компонентов:")
-        for m in status["missing"]:
-            info(f"    - {m}")
-        info("Запустите одноразовый download:")
-        info("  python download_klein_components.py")
+        success("✅ Компоненты репо в кэше — offline-загрузка готова.")
 
 
 # ── Печать одного отчёта + вердикт ──────────────────────────────────────────
@@ -292,15 +261,22 @@ def _list_safetensors(root: Path):
 
 def _pick_file(files):
     section("ВЫБОР ФАЙЛА", "📂")
-    for i, f in enumerate(files):
+    for i, f in enumerate(files, 1):  # 1-based
         gb = f.stat().st_size / 1024**3
-        print(f"    {i} - {f.name}  ({gb:.2f} GB)")
+        mt = detect_model_type(f)       # быстрый детект по заголовку
+        print(f"    {i} - {f.name}  ({gb:.2f} GB)  [{mt}]")
     print("    0 - Назад")
     ch = input("  Номер: ").strip()
-    if not ch.isdigit() or int(ch) < 0 or int(ch) >= len(files):
+    if not ch.isdigit():
         warning("Неверный номер.")
         return None
-    return files[int(ch)]
+    n = int(ch)
+    if n == 0:
+        return None
+    if 1 <= n <= len(files):
+        return files[n - 1]
+    warning("Неверный номер.")
+    return None
 
 
 def probe_batch(files, save=True):
