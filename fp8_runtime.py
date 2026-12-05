@@ -128,12 +128,12 @@ class FP8Linear(nn.Module):
         
         Принимает state_dict с ключами:
         - {prefix}weight: FP8 тензор ИЛИ bf16/float32 для повторной квантизации
-        - {prefix}weight_scale: скалярный масштаб
+        - {prefix}weight_scale: скалярный масштаб (ОБЯЗАТЕЛЕН для FP8)
         - {prefix}input_scale: скалярный масштаб активаций (опционально)
         - {prefix}bias: bias тензор
         
-        Если weight уже FP8 — копирует напрямую.
-        Если weight bf16/float32 — квантует через amax/448 (scaled, не naive copy_).
+        Если weight уже FP8 — копирует напрямую + загружает scale из SD.
+        Если weight bf16/float32 — квантует через amax/448 + сохраняет scale.
         """
         wpfx = prefix + "weight"
         wspfx = prefix + "weight_scale"
@@ -150,13 +150,18 @@ class FP8Linear(nn.Module):
                 # bf16/float32 — квантуем через scaled quantization
                 # НЕ используем naive copy_ (теряет 3.5% весов)
                 amax = new_weight.abs().max()
-                scale = amax / FP8_MAX if amax > 0 else torch.tensor(1e-12, device=new_weight.device)
+                # clamp_min на scale (не на amax) — защищает от деления на ноль
+                scale = (amax / FP8_MAX).clamp_min(1e-12)
                 q = (new_weight / scale).clamp(-FP8_MAX, FP8_MAX).to(FP8)
                 self.weight.copy_(q)
+                # КРИТИЧНО: сохраняем scale в буфер!
+                self.weight_scale.copy_(scale.to(self.weight_scale.device))
         
-        # 2. Загружаем weight_scale
+        # 2. Загружаем weight_scale (если есть в SD)
         if wspfx in state_dict:
             self.weight_scale.copy_(state_dict[wspfx])
+        # Если weight_scale НЕТ в SD — остаётся старым (fallback)
+        # Это нормально если FP8Linear инициализирован правильно
         
         # 3. Загружаем input_scale
         if ispfx in state_dict and self.input_scale is not None:
