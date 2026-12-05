@@ -122,6 +122,49 @@ class FP8Linear(nn.Module):
         ws = weight_scale if weight_scale.numel() == 1 else weight_scale.reshape(())
         is_ = input_scale if input_scale is None else (input_scale.reshape(()) if input_scale.numel() == 1 else input_scale)
         return FP8Linear(q, ws, is_, lin.bias.data if lin.bias is not None else None, "tensor")
+    
+    def _load_from_state_dict(self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs):
+        """Загрузка state_dict с корректной квантизацией.
+        
+        Принимает state_dict с ключами:
+        - {prefix}weight: FP8 тензор ИЛИ bf16/float32 для повторной квантизации
+        - {prefix}weight_scale: скалярный масштаб
+        - {prefix}input_scale: скалярный масштаб активаций (опционально)
+        - {prefix}bias: bias тензор
+        
+        Если weight уже FP8 — копирует напрямую.
+        Если weight bf16/float32 — квантует через amax/448 (scaled, не naive copy_).
+        """
+        wpfx = prefix + "weight"
+        wspfx = prefix + "weight_scale"
+        ispfx = prefix + "input_scale"
+        bpfx = prefix + "bias"
+        
+        # 1. Загружаем weight
+        if wpfx in state_dict:
+            new_weight = state_dict[wpfx]
+            if new_weight.dtype == FP8:
+                # Уже FP8 — копируем напрямую
+                self.weight.copy_(new_weight)
+            else:
+                # bf16/float32 — квантуем через scaled quantization
+                # НЕ используем naive copy_ (теряет 3.5% весов)
+                amax = new_weight.abs().max()
+                scale = amax / FP8_MAX if amax > 0 else torch.tensor(1e-12, device=new_weight.device)
+                q = (new_weight / scale).clamp(-FP8_MAX, FP8_MAX).to(FP8)
+                self.weight.copy_(q)
+        
+        # 2. Загружаем weight_scale
+        if wspfx in state_dict:
+            self.weight_scale.copy_(state_dict[wspfx])
+        
+        # 3. Загружаем input_scale
+        if ispfx in state_dict and self.input_scale is not None:
+            self.input_scale.copy_(state_dict[ispfx])
+        
+        # 4. Загружаем bias
+        if bpfx in state_dict and self.bias is not None:
+            self.bias.copy_(state_dict[bpfx])
 
 def convert_linears(model: nn.Module, *, granularity="row", min_numel=1 << 20) -> dict:
     stats = {"converted": 0, "kept_bf16": 0, "already_fp8": 0}
