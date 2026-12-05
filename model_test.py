@@ -1,0 +1,409 @@
+#!/usr/bin/env python3
+"""model_test.py — меню-режим 'Тест модели' (probe safetensors).
+
+Переиспользует движок из model_detector (model_probe + model_keys):
+    probe_file(detect=True)  — инвентаризация + fingerprint-детекция
+    probe_gpu(device)        — FP8 scaled_mm (tensorwise / rowwise / bias)
+    detect_model_format()    — compute dtype из dtype хранения
+    read_header()            — только заголовок, без VRAM
+
+Добавляет слой 'вердикт': какой загрузчик/пайплайн использовать,
+оценка VRAM в BF16 и предупреждения (FP8 vs NVFP4, 16GB и т.д.).
+
+Добавляет авто-проверку: есть ли в кэше HF компоненты репо
+(transformer/config.json, text_encoder, vae, tokenizer, scheduler).
+"""
+from __future__ import annotations
+
+import json
+import os
+import time
+from collections import Counter
+from pathlib import Path
+
+from colors import (
+    section, info, warning, success, error, timing,
+    separator, file_saved, cprint, banner, Colors,
+)
+from model_detector import probe_file, probe_gpu, detect_model_format, read_header
+
+
+# ── Вердикт: model_type → загрузчик / пайплайн / TE ──────────────────────────
+LOADER_MAP = {
+    "flux2": dict(
+        loader="Flux2Transformer2DModel.from_single_file(config=REPO, subfolder='transformer')",
+        pipeline="Flux2KleinPipeline (klein) / Flux2Pipeline (dev)",
+        te="Qwen3-8B (klein) / Mistral3-24B (dev)",
+        note="НЕ FluxTransformer2DModel — это класс FLUX.1, упадёт KeyError 'time_in.in_layer.bias'.",
+    ),
+    "flux": dict(
+        loader="FluxTransformer2DModel.from_single_file",
+        pipeline="FluxPipeline",
+        te="CLIP-L + T5-XXL",
+        note="FLUX.1 dev/schnell (double_blocks + single_transformer_blocks).",
+    ),
+    "krea2": dict(
+        loader="KreaGenerator (ваш кастомный)",
+        pipeline="—",
+        te="Qwen (см. model_architecture_krea_qwen)",
+        note="Сигнатура: txtfusion + mod.lin.",
+    ),
+    "sdxl": dict(
+        loader="StableDiffusionXLPipeline.from_single_file",
+        pipeline="SDXL",
+        te="CLIP-L + CLIP-G",
+        note="",
+    ),
+    "sd15": dict(
+        loader="StableDiffusionPipeline.from_single_file",
+        pipeline="SD 1.5",
+        te="CLIP-L",
+        note="",
+    ),
+    "sd3": dict(
+        loader="StableDiffusion3Pipeline",
+        pipeline="SD3",
+        te="CLIP-L/G + T5",
+        note="",
+    ),
+    "qwen_image": dict(
+        loader="QwenImagePipeline",
+        pipeline="Qwen-Image",
+        te="Qwen2.5-VL",
+        note="",
+    ),
+    "flux3": dict(
+        loader="experimental",
+        pipeline="—",
+        te="—",
+        note="FLUX.3 — поддержка свежая, сверьтесь с diffusers main.",
+    ),
+}
+
+# ── HF-репо для известных архитектур (для проверки кэша) ─────────────────────
+HF_REPO_MAP = {
+    "flux2": "black-forest-labs/FLUX.2-klein-base-9B",
+    "flux": "black-forest-labs/FLUX.1-dev",
+    "sdxl": "stabilityai/stable-diffusion-xl-base-1.0",
+    "sd15": "runwayml/stable-diffusion-v1-5",
+    "sd3": "stabilityai/stable-diffusion-3.5-large",
+}
+
+# Компоненты, которые должны быть в кэше для offline-загрузки
+HF_COMPONENTS = [
+    "model_index.json",
+    "transformer/config.json",
+    "scheduler",
+    "tokenizer",
+    "vae",
+    "text_encoder",
+]
+
+
+# ── Quant recipe (логика из probe_recipes.classify, встроена без import-side-effect) ──
+def classify_quant_recipe(hdr: dict):
+    """nvfp4 (U8 + weight_scale + weight_scale_2) / fp8_tensorwise (F8 + scale) /
+    fp8_plain (F8 без scale) / plain_<dtype>. Возвращает (Counter, examples)."""
+    recipes, examples = Counter(), {}
+    for key, t in hdr.items():
+        if not isinstance(t, dict) or not key.endswith(".weight"):
+            continue
+        base = key[:-len("weight")]
+        ws, ws2 = hdr.get(base + "weight_scale"), hdr.get(base + "weight_scale_2")
+        dt = t.get("dtype")
+        if dt == "U8" and ws and ws2:
+            r = "nvfp4"
+        elif dt == "F8_E4M3" and ws and not ws2:
+            r = "fp8_tensorwise"
+        elif dt in ("F8_E4M3", "F8_E5M2"):
+            r = "fp8_plain"
+        else:
+            r = f"plain_{dt}"
+        recipes[r] += 1
+        examples.setdefault(r, key)
+    return recipes, examples
+
+
+def estimate_bf16_gb(entry: dict) -> float:
+    """ГРУБАЯ оценка VRAM весов в BF16 (для предупреждения о 16GB)."""
+    disk = entry.get("disk_gb", 0.0)
+    dt = entry.get("dtypes", {})
+    if dt.get("U8") and entry.get("scale_keys_total", 0):
+        return disk * 4.0  # nvfp4 упакован ~0.5 B/param
+    if dt.get("F8_E4M3") or dt.get("F8_E5M2"):
+        return disk * 2.0  # fp8 ~1 B/param → bf16 2 B/param
+    if dt.get("F32"):
+        return disk * 0.5
+    return disk
+
+
+# ── Проверка HF-компонентов в кэше ──────────────────────────────────────────
+def check_hf_cache(repo_id: str) -> dict:
+    """Проверяет, есть ли компоненты HF-репо в локальном кэше.
+
+    Returns:
+        dict с полями:
+            ready: bool — все компоненты в кэше
+            missing: list[str] — отсутствующие компоненты
+            cached: list[str] — найденные компоненты
+            cache_dir: str — путь к кэшу
+    """
+    result = {"ready": False, "missing": [], "cached": [], "cache_dir": "", "repo_id": repo_id}
+
+    # HF кэш: ~/.cache/huggingface/hub/
+    home = Path.home()
+    hf_cache = home / ".cache" / "huggingface" / "hub"
+
+    if not hf_cache.is_dir():
+        result["missing"] = list(HF_COMPONENTS)
+        return result
+
+    result["cache_dir"] = str(hf_cache)
+
+    # Находим папку репо (имя в формате ab+cd+efgh...)
+    repo_name = repo_id.replace("/", "--")
+    cache_subdirs = [d for d in hf_cache.iterdir() if d.is_dir()]
+
+    found_repo = None
+    for d in cache_subdirs:
+        if repo_name in d.name or repo_name.replace("--", "/") in d.name:
+            found_repo = d
+            break
+
+    if not found_repo:
+        result["missing"] = list(HF_COMPONENTS)
+        return result
+
+    # Проверяем каждый компонент
+    for comp in HF_COMPONENTS:
+        comp_path = found_repo / comp
+        if comp_path.exists():
+            result["cached"].append(comp)
+        else:
+            result["missing"].append(comp)
+
+    result["ready"] = len(result["missing"]) == 0
+    return result
+
+
+def print_hf_cache_status(repo_id: str):
+    """Печать статуса HF-кэша с рекомендациями."""
+    section("HF CACHE CHECK", "🤗")
+    info(f"Repo: {repo_id}")
+
+    status = check_hf_cache(repo_id)
+
+    if not status["cache_dir"]:
+        warning("HF кэш не найден (~/.cache/huggingface/hub)")
+        info("Нужен интернет для одноразового download компонентов:")
+        info("  python download_klein_components.py")
+        return
+
+    info(f"Cache dir: {status['cache_dir']}")
+    info(f"Repo found in cache: {'YES' if status['cached'] else 'NO'}")
+
+    if status["ready"]:
+        success("✅ Все компоненты в кэше — offline-загрузка готова")
+    else:
+        warning(f"⚠️ Отсутствует {len(status['missing'])} компонентов:")
+        for m in status["missing"]:
+            info(f"    - {m}")
+        info("Запустите одноразовый download:")
+        info("  python download_klein_components.py")
+
+
+# ── Печать одного отчёта + вердикт ──────────────────────────────────────────
+def print_entry(entry: dict, recipes: Counter, fmt: tuple):
+    name = entry["name"]
+    section(f"PROBE: {name}", "🔬")
+    info(f"Папка: .../{entry['path']}/  |  Размер: {entry['disk_gb']} GB  |  Тензоров: {entry['tensors']}")
+
+    mt = entry.get("model_type", "unknown")
+    if mt != "unknown":
+        success(f"Архитектура: {mt}  (source: {entry.get('evidence', {}).get('source', '?')})")
+    else:
+        warning("Архитектура: unknown (fingerprint не сработал)")
+
+    quant = entry.get("quantization")
+    rcp = ", ".join(f"{k}×{v}" for k, v in recipes.most_common()) or "—"
+    if quant:
+        success(f"Квантизация (по dtype): {quant}  |  рецепты: {rcp}")
+    else:
+        info(f"Квантизация: нет  |  рецепты: {rcp}")
+
+    info(f"DTYPE: {entry['dtypes']}")
+    info(f"GB по dtype: {entry['gb_by_dtype']}")
+    if entry.get("scale_keys_total"):
+        info(f"scale-ключей: {entry['scale_keys_total']}  (пример: {entry['scale_keys_sample'][:2]})")
+    for i, lg in enumerate(entry.get("largest", [])[:3]):
+        info(f"top{i+1}: {lg['key']}  {lg['dtype']}  {lg['shape']}")
+
+    dtype_str, reason, _ = fmt
+    info(f"Compute dtype: {dtype_str}  ({reason})")
+
+    # ── Вердикт ──
+    separator()
+    v = LOADER_MAP.get(mt)
+    if v:
+        cprint(f"  ▶ Загрузчик: {v['loader']}", Colors.BRIGHT_CYAN)
+        cprint(f"  ▶ Пайплайн:  {v['pipeline']}", Colors.BRIGHT_CYAN)
+        cprint(f"  ▶ Text Enc:  {v['te']}", Colors.BRIGHT_CYAN)
+        if v["note"]:
+            warning(v["note"])
+    else:
+        info("Загрузчик: нет рецепта для этой архитектуры — сверьтесь с diffusers.")
+
+    bf16 = estimate_bf16_gb(entry)
+    if bf16 > 15.9:
+        warning(f"≈ {bf16:.1f} GB в BF16 > 15.9 GB → НЕ влезет в одну 16GB карту.")
+        if quant == "fp8":
+            info("Решение: enable_layerwise_casting(storage=fp8, compute=bf16) — хранение ~"
+                 f"{entry['disk_gb']:.1f} GB, или разнести transformer/TE по 2 GPU.")
+    else:
+        success(f"≈ {bf16:.1f} GB в BF16 — влезает в 16 GB.")
+
+    # ── HF Cache Check ──
+    if mt in HF_REPO_MAP:
+        print_hf_cache_status(HF_REPO_MAP[mt])
+
+
+# ── Режимы ──────────────────────────────────────────────────────────────────
+def probe_one(path: Path):
+    t0 = time.perf_counter()
+    entry = probe_file(Path(path), detect=True)
+    hdr = read_header(Path(path))
+    hdr.pop("__metadata__", None)
+    recipes, _ = classify_quant_recipe(hdr)
+    fmt = detect_model_format(Path(path))
+    print_entry(entry, recipes, fmt)
+    timing("probe", time.perf_counter() - t0)
+    return entry
+
+
+def _list_safetensors(root: Path):
+    seen, out = set(), []
+    for f in sorted(root.rglob("*.safetensors"), key=lambda p: p.resolve()):
+        r = f.resolve()
+        if r not in seen:
+            seen.add(r)
+            out.append(f)
+    return out
+
+
+def _pick_file(files):
+    section("ВЫБОР ФАЙЛА", "📂")
+    for i, f in enumerate(files):
+        gb = f.stat().st_size / 1024**3
+        print(f"    {i} - {f.name}  ({gb:.2f} GB)")
+    print("    0 - Назад")
+    ch = input("  Номер: ").strip()
+    if not ch.isdigit() or int(ch) < 0 or int(ch) >= len(files):
+        warning("Неверный номер.")
+        return None
+    return files[int(ch)]
+
+
+def probe_batch(files, save=True):
+    if not files:
+        warning("Нет .safetensors в папке.")
+        return {"files": []}
+    section(f"BATCH PROBE: {len(files)} файлов", "📚")
+    report = {"files": []}
+    cprint(f"  {'ФАЙЛ':<46}{'GB':>7}  {'TYPE':<12}{'QUANT':<8}RECIPE", Colors.BOLD)
+    for f in files:
+        try:
+            e = probe_file(f, detect=True)
+            hdr = read_header(f)
+            hdr.pop("__metadata__", None)
+            rec, _ = classify_quant_recipe(hdr)
+            e["quant_recipe"] = dict(rec)
+            report["files"].append(e)
+            rcp = rec.most_common(1)[0][0] if rec else "—"
+            mt = e.get("model_type", "unknown")
+            color = Colors.GREEN if mt != "unknown" else Colors.YELLOW
+            cprint(f"  {e['name']:<46}{e['disk_gb']:>7.2f}  {mt:<12}"
+                   f"{str(e.get('quantization') or '-'):<8}{rcp}", color)
+        except Exception as ex:
+            error(f"SKIP {f.name}: {type(ex).__name__}: {str(ex)[:80]}")
+    if save:
+        _save_report(report)
+    return report
+
+
+def gpu_test():
+    import torch
+    if not torch.cuda.is_available():
+        error("CUDA недоступна.")
+        return {}
+    section("GPU FP8 TEST (scaled_mm)", "🎮")
+    out = {}
+    for i in range(torch.cuda.device_count()):
+        dev = f"cuda:{i}"
+        r = probe_gpu(dev)
+        out[dev] = r
+        info(f"{dev}: {r['gpu']}  {r['cap']}  torch {r['torch']}")
+        for tag, res in r["scaled_mm"].items():
+            if res == "OK":
+                success(f"  {tag}: OK")
+            else:
+                error(f"  {tag}: {res}")
+    return out
+
+
+def full_audit(root: Path):
+    report = probe_batch(_list_safetensors(root), save=False)
+    report["gpu"] = gpu_test()
+    _save_report(report)
+
+
+def _save_report(report: dict, out: str = "probe_report.json"):
+    Path(out).write_text(
+        json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    file_saved(out)
+
+
+# ── Точка входа для меню ────────────────────────────────────────────────────
+def run_model_test(models_dir=None):
+    """Меню 'Тест модели' — probe safetensors + вердикт + HF cache check."""
+    banner("🔬 ТЕСТ МОДЕЛИ — PROBE SAFETENSORS")
+    if models_dir is None:
+        models_dir = input("  Путь к папке с моделями: ").strip().strip('"')
+    root = Path(models_dir)
+    if not root.is_dir():
+        error(f"Папка не найдена: {root}")
+        return
+    info(f"Сканирую: {root}")
+
+    while True:
+        section("ТЕСТ МОДЕЛИ", "🔬")
+        print("  1 - Probe одного файла (полный отчёт + вердикт)")
+        print("  2 - Probe всех файлов (таблица + JSON)")
+        print("  3 - GPU FP8 тест (scaled_mm)")
+        print("  4 - Полный аудит (файлы + GPU) + JSON")
+        print("  0 - Назад")
+        separator()
+        ch = input("  Выбор: ").strip()
+        if ch == "1":
+            files = _list_safetensors(root)
+            if not files:
+                warning("Нет .safetensors.")
+                continue
+            p = _pick_file(files)
+            if p:
+                probe_one(p)
+        elif ch == "2":
+            probe_batch(_list_safetensors(root))
+        elif ch == "3":
+            gpu_test()
+        elif ch == "4":
+            full_audit(root)
+        elif ch == "0":
+            break
+        else:
+            warning("Неверный выбор.")
+
+
+if __name__ == "__main__":
+    import sys
+    run_model_test(sys.argv[1] if len(sys.argv) > 1 else None)

@@ -440,7 +440,8 @@ def main():
         elif choice == "2":
             run_model_single("KREA2 TURBO", "krea2", KreaGenerator, 8, 0.0)
         elif choice == "3":
-            stub_mode("Тест модели")
+            from model_test import run_model_test
+            run_model_test(SESSION_MODEL_DIR)
         elif choice == "0":
             clear_model_cache()
         elif choice == "9":
