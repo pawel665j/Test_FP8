@@ -35,6 +35,7 @@ CRITICAL_PACKAGES = {
     "safetensors":     ">=0.8.0",
     "accelerate":      ">=1.1.0",
     "bitsandbytes":    "==0.50.2",
+    "peft":            ">=0.17.0",
     "gguf":            ">=0.10.0",
     "sentencepiece":   ">=0.1.91,!=0.1.92",
     "protobuf":        ">=3.20.3",
