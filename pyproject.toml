@@ -6,7 +6,7 @@ requires-python = ">=3.12"
 dependencies = [
     # torch — НЕ ставим отсюда, уже 2.15.0+cu132 (см. constraints)
     # torchvision — ТОЛЬКО из cu132-индекса, не с PyPI!
-    "torchvision>=0.18.0",
+    "torchvision==0.29.2+cu132",
     # FLUX.2 Klein + Krea2 — Blackwell sm_120, CUDA 13.2, Python 3.12
     "diffusers==0.43.0",
     "transformers==5.24.1",

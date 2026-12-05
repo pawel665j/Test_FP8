@@ -17,22 +17,20 @@ import sys
 from pathlib import Path
 
 # === Версии torch/torchvision по cu-backend ===
+# torchvision==0.29.2+cu132 существует ТОЛЬКО на PyTorch index, не на PyPI!
 TORCH_VERSIONS = {
-    "cu128": ("2.7.0+cu128", "0.22.0+cu128"),
-    "cu124": ("2.5.1+cu124", "0.20.1+cu124"),
-    "cu121": ("2.5.1+cu121", "0.20.1+cu121"),
-    "cu118": ("2.4.1+cu118", "0.19.1+cu118"),
-    "cpu":   ("2.5.1",       "0.20.1"),
+    "cu132": ("2.15.0+cu132", "0.29.2+cu132"),
+    "cpu":   ("2.5.1",        "0.20.1"),
 }
 
-PYTORCH_INDEX = "https://download.pytorch.org/whl/cu128"
+PYTORCH_INDEX = "https://download.pytorch.org/whl/cu132"
 
 
 def detect_cuda_backend() -> str:
     """Определяет cu-backend по nvidia-smi или torch.cuda.
 
     Returns:
-        "cu128" / "cu124" / "cu121" / "cu118" / "cpu"
+        "cu132" / "cpu"
     """
     # --- Уровень 1: nvidia-smi (версия CUDA драйвера) ---
     try:
@@ -45,13 +43,7 @@ def detect_cuda_backend() -> str:
                 cuda_ver = match.group(1)
                 major, minor = int(cuda_ver.split(".")[0]), int(cuda_ver.split(".")[1])
                 if major >= 13 or (major == 12 and minor >= 8):
-                    return "cu128"
-                elif major == 12 and minor >= 4:
-                    return "cu124"
-                elif major == 12:
-                    return "cu121"
-                elif major == 11 and minor >= 8:
-                    return "cu118"
+                    return "cu132"
     except Exception:
         pass
 
@@ -61,11 +53,7 @@ def detect_cuda_backend() -> str:
         if torch.cuda.is_available():
             major = torch.cuda.get_device_capability(0)[0]
             if major >= 9:   # sm120+ Blackwell (RTX 50xx)
-                return "cu128"
-            elif major == 8:  # sm8x Ada/Ampere (RTX 40xx/30xx)
-                return "cu124"
-            elif major == 7:  # sm7x Turing (RTX 20xx)
-                return "cu118"
+                return "cu132"
     except Exception:
         pass
 
@@ -205,7 +193,7 @@ def print_gpu_info():
             prop = torch.cuda.get_device_properties(i)
             major, minor = prop.major, prop.minor
             sm = f"sm{major}{minor * 10}"
-            cuda_req = "cu128" if major >= 9 else "cu124" if major >= 8 else "cu118"
+            cuda_req = "cu132" if major >= 9 else "cpu"
             print(f"  GPU{i}: {prop.name}  ({sm}) -> {cuda_req}")
             print(f"         VRAM: {prop.total_memory / 1024**3:.1f} GB")
 
