@@ -1,39 +1,25 @@
 """
-🧈 FLUX 2 Generator — standalone (NO FORGE)
-FP4 mixed / FP8 checkpoint for Blackwell (RTX 50xx) on 2x GPU 16GB.
+FLUX 2 Generator — standalone (NO FORGE)
+FLUX.2 Klein (9B) FP8 checkpoint for Blackwell (RTX 50xx) on 2x GPU 16GB.
 
-GPU 0: Transformer (FP4 mixed → BF16)
-GPU 1: Text Encoder (FP8) + VAE
+GPU 0: Transformer (FP8 storage / BF16 compute, layerwise casting) + VAE
+GPU 1: Qwen3-8B Text Encoder (NF4)
 
 Архитектура модели:
 ┌─────────────────────────────────────────────────┐
-│  mistral_3_small_flux2_fp4_mixed.safetensors   │
-│  ├── Transformer/UNet (FP4 mixed)              │
-│  └── [опционально text encoder weights]        │
+│  flux-2-klein-base-9b-fp8.safetensors          │
+│  └── Transformer keys (double_blocks, etc.)    │
 ├─────────────────────────────────────────────────┤
-│  Text Encoders (отдельно):                      │
-│  ├── CLIP-L  (models/text_encoder/clip_l)       │
-│  └── Mistral Small 3.x / Qwen3 4B/8B           │
-├─────────────────────────────────────────────────┤
-│  VAE: models/vae/FLUX.VAE.safetensors           │
-├─────────────────────────────────────────────────┤
-│  Tokenizers: HF-формат или из diffusers         │
+│  GPU 0: Transformer (FP8/BF16) + VAE (BF16)   │
+│  GPU 1: Qwen3-8B Text Encoder (NF4 ~5-6 GB)   │
 └─────────────────────────────────────────────────┘
 """
-import os
 import gc
 import random
 import torch
 from pathlib import Path
 
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
-os.environ["DIFFUSERS_OFFLINE"] = "1"
-
 torch.set_float32_matmul_precision('high')
-
-from safetensors.torch import load_file as safe_load_file
-from safetensors import safe_open
 
 from colors import section, info, warning, success, error, timing, vram_info, file_saved, separator, Colors
 from blackwell_optimizer import BlackwellOptimizer
@@ -41,8 +27,8 @@ from blackwell_optimizer import BlackwellOptimizer
 
 class Flux2Generator:
     """
-    FLUX 2 — standalone generator (NO FORGE).
-    FP4 mixed / FP8 on 2x GPU 16GB.
+    FLUX 2 Klein — standalone generator (NO FORGE).
+    FP8 checkpoint + Qwen3-8B TE on 2x GPU 16GB.
     """
     
     def __init__(self, app_config):
@@ -56,17 +42,11 @@ class Flux2Generator:
         
         # Пути к моделям — без Forge
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/flux2"))
-        self._model_filename = self.cfg.get("model", {}).get("model_filename", "mistral_3_small_flux2_fp4_mixed.safetensors")
+        self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
         self.model_path = self._models_dir / self._model_filename
         
-        # Текстовые энкодеры
-        self._text_encoder_dir = Path("S:/test/models/text_encoder")
-        
-        # VAE
-        self._vae_path = Path("S:/test/models/vae/FLUX.VAE.safetensors")
-        
-        # Config для transformer
-        self._transformer_config_path = Path("S:/test/models/flux/transformer_config/config.json")
+        # REPO = источник конфигов, TE, VAE, tokenizers (BF16, gated — нужен HF-токен)
+        self._repo = "black-forest-labs/FLUX.2-klein-base-9B"
     
     def _init_blackwell(self, gpu_id: int):
         """Инициализирует Blackwell оптимизатор."""
@@ -87,7 +67,7 @@ class Flux2Generator:
             info(f"GPU{i}: {allocated:.1f}/{total:.1f} GB allocated, {reserved:.1f} GB reserved")
     
     def _load_pipeline(self):
-        """Load FLUX.2 pipeline with 2x GPU placement."""
+        """Load FLUX.2 Klein pipeline with 2x GPU placement."""
         if self._loaded:
             return self._pipe
         
@@ -96,6 +76,9 @@ class Flux2Generator:
         torch.cuda.empty_cache()
         section("VRAM CLEANUP", "🧹")
         info("VRAM cleared before FLUX 2 load")
+        
+        # Проверка: компоненты из HF-репо должны быть в кэше.
+        # Если нет — запустите download_klein_components.py один раз с интернетом.
         
         # Blackwell оптимизации
         self._init_blackwell(0)
@@ -113,178 +96,121 @@ class Flux2Generator:
         # Проверяем модель
         if not self.model_path.exists():
             raise FileNotFoundError(
-                f"FLUX 2 model not found: {self.model_path}\n"
+                f"FLUX 2 Klein model not found: {self.model_path}\n"
                 f"Проверьте путь в конфиге или скопируйте модель в эту папку."
             )
         
         model_size = self.model_path.stat().st_size / 1024**3
         section("MODEL LOADING", "📦")
         info(f"Model: {self._model_filename}")
-        info(f"Size: {model_size:.1f} GB (FP4 mixed)")
+        info(f"Size: {model_size:.1f} GB (FP8)")
         info(f"Path: {self.model_path}")
         
-        # Проверяем VAE
-        if not self._vae_path.exists():
-            warning(f"VAE not found: {self._vae_path}")
-        
-        # ===== ЗАГРУЗКА =====
+        # ===== ЗАГРУЗКА FLUX.2 KLEIN (2x GPU 16GB) =====
         try:
-            from diffusers import FluxTransformer2DModel, AutoencoderKL, FlowMatchEulerDiscreteScheduler, FluxPipeline
-            from transformers import CLIPTextModel, CLIPTokenizer, T5EncoderModel, T5TokenizerFast
+            from diffusers import (
+                Flux2KleinPipeline,
+                Flux2Transformer2DModel,
+                AutoencoderKLFlux2,
+            )
+            from transformers import (
+                BitsAndBytesConfig,
+                Qwen3ForCausalLM,
+            )
             
-            # --- GPU 0: Transformer ---
-            info("Loading transformer on GPU 0 (FP4 mixed → BF16)...")
-            transformer = FluxTransformer2DModel.from_single_file(
+            REPO = self._repo
+            
+            # --- GPU 0: Transformer (FP8 checkpoint) ---
+            info("Loading transformer on GPU 0 (FP8 → BF16 layerwise)...")
+            transformer = Flux2Transformer2DModel.from_single_file(
                 str(self.model_path),
-                config=str(self._transformer_config_path) if self._transformer_config_path.exists() else None,
-                torch_dtype=torch.bfloat16 if self._blackwell and self._blackwell.bf16_supported else torch.float16,
+                config=REPO, subfolder="transformer",
+                torch_dtype=torch.bfloat16,
                 local_files_only=True,
+            )
+            
+            # Layerwise casting: fp8-хранение + bf16-вычисление
+            # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ
+            transformer.enable_layerwise_casting(
+                storage_dtype=torch.float8_e4m3fn,
+                compute_dtype=torch.bfloat16,
             )
             transformer = transformer.to(self._device_0)
-            success("Transformer loaded on GPU 0")
+            success("Transformer loaded on GPU 0 (FP8 storage / BF16 compute)")
             
-            # --- GPU 1: VAE ---
-            info("Loading VAE on GPU 1...")
-            vae = None
-            if self._vae_path.exists():
-                try:
-                    vae = AutoencoderKL.from_single_file(
-                        str(self._vae_path),
-                        torch_dtype=torch.float16,
-                    )
-                    vae = vae.to(self._device_1)
-                    info("VAE loaded from single file on GPU 1")
-                except Exception as e:
-                    warning(f"VAE from file failed: {e}")
-            
-            if vae is None:
-                info("Trying to extract VAE from checkpoint...")
-                try:
-                    vae = AutoencoderKL.from_single_file(
-                        str(self.model_path),
-                        subfolder="vae",
-                        torch_dtype=torch.float16,
-                    )
-                    vae = vae.to(self._device_1)
-                    info("VAE loaded from checkpoint subfolder on GPU 1")
-                except Exception:
-                    warning("VAE from checkpoint failed, using HF default")
-            
-            if vae is None:
-                # Fallback: HF default VAE
-                info("Loading HF default VAE on GPU 1...")
-                vae = AutoencoderKL.from_pretrained(
-                    "black-forest-labs/FLUX.1-schnell",
-                    subfolder="vae",
-                    torch_dtype=torch.float16,
-                )
-                vae = vae.to(self._device_1)
-            
-            # --- GPU 1: Text Encoders ---
-            info("Loading text encoders on GPU 1...")
-            
-            # CLIP-L
-            clip_l_path = self._text_encoder_dir / "clip_l.safetensors"
-            if clip_l_path.exists():
-                info(f"Loading CLIP-L from safetensors: {clip_l_path.name}")
-                from transformers import CLIPTextConfig
-                config = CLIPTextConfig.from_pretrained("openai/clip-vit-large-patch14")
-                text_encoder = CLIPTextModel(config)
-                state_dict = {}
-                with safe_open(str(clip_l_path), framework="pt") as f:
-                    for k in f.keys():
-                        if k.startswith("text_model."):
-                            new_k = k.replace("text_model.", "")
-                            state_dict[new_k] = f.get_tensor(k)
-                        elif k.startswith("embeddings."):
-                            state_dict[k] = f.get_tensor(k)
-                text_encoder.load_state_dict(state_dict, strict=False)
-                text_encoder = text_encoder.to(self._device_1, dtype=torch.float16)
-            else:
-                info("Loading CLIP-L from HF default")
-                text_encoder = CLIPTextModel.from_pretrained(
-                    "openai/clip-vit-large-patch14",
-                    torch_dtype=torch.float16,
-                ).to(self._device_1)
-            
-            tokenizer = CLIPTokenizer.from_pretrained(
-                "openai/clip-vit-large-patch14",
+            # --- GPU 0: VAE (на том же GPU, что transformer!) ---
+            # VAE обязан быть на cuda:0 — иначе device-mismatch на prepare_latents
+            # (_execution_device берётся от первого модуля = vae)
+            info("Loading VAE on GPU 0...")
+            vae = AutoencoderKLFlux2.from_pretrained(
+                REPO, subfolder="vae",
+                torch_dtype=torch.bfloat16,
                 local_files_only=True,
             )
+            vae = vae.to(self._device_0)
+            vae.enable_slicing()
+            vae.enable_tiling()
+            success("VAE loaded on GPU 0")
             
-            # T5-XXL / Mistral Small 3.x / Qwen3
-            # Пробуем FP8 T5, затем HF default
-            t5xxl_path = self._text_encoder_dir / "t5xxl_fp8_e4m3fn.safetensors"
-            if not t5xxl_path.exists():
-                t5xxl_path = self._text_encoder_dir / "t5xxl_fp8_e4m3fn_scaled.safetensors"
-            if not t5xxl_path.exists():
-                t5xxl_path = self._text_encoder_dir / "t5xxl_fp16.safetensors"
-            
-            if t5xxl_path.exists():
-                info(f"Loading T5-XXL from safetensors: {t5xxl_path.name}")
-                from transformers import T5Config
-                config = T5Config.from_pretrained("google/t5-v1_1-xxl")
-                text_encoder_2 = T5EncoderModel(config)
-                state_dict = safe_load_file(str(t5xxl_path))
-                text_encoder_2.load_state_dict(state_dict, strict=False)
-                text_encoder_2 = text_encoder_2.to(self._device_1, dtype=torch.float16)
-            else:
-                info("Loading T5-XXL from HF default")
-                text_encoder_2 = T5EncoderModel.from_pretrained(
-                    "google/t5-v1_1-xxl",
-                    torch_dtype=torch.float16,
-                ).to(self._device_1)
-            
-            tokenizer_2 = T5TokenizerFast.from_pretrained(
-                "google/t5-v1_1-xxl",
+            # --- GPU 1: Text Encoder (Qwen3-8B, NF4 quantized) ---
+            # BF16 ≈ 16.4 ГБ не влезет в 15.9 ГБ → NF4 ≈ 5-6 ГБ
+            info("Loading Qwen3-8B text encoder on GPU 1 (NF4)...")
+            text_encoder = Qwen3ForCausalLM.from_pretrained(
+                REPO, subfolder="text_encoder",
+                quantization_config=BitsAndBytesConfig(
+                    load_in_4bit=True,
+                    bnb_4bit_quant_type="nf4",
+                    bnb_4bit_compute_dtype=torch.bfloat16,
+                    bnb_4bit_use_double_quant=True,
+                ),
+                device_map={"": 1},
                 local_files_only=True,
             )
+            success("Text encoder loaded on GPU 1 (NF4 ~5-6 GB)")
             
-            # --- Scheduler ---
-            info("Creating scheduler...")
-            scheduler = FlowMatchEulerDiscreteScheduler()
-            
-            # --- Pipeline ---
-            info("Creating FluxPipeline (2x GPU)...")
-            self._pipe = FluxPipeline(
-                text_encoder=text_encoder,
-                text_encoder_2=text_encoder_2,
-                tokenizer=tokenizer,
-                tokenizer_2=tokenizer_2,
-                vae=vae,
+            # --- Pipeline: from_pretrained подтянет scheduler/tokenizer/vae из репо ---
+            # Конструктор принимает: transformer, text_encoder, vae (torch_dtype НЕ нужен)
+            info("Creating Flux2KleinPipeline (2x GPU)...")
+            self._pipe = Flux2KleinPipeline.from_pretrained(
+                REPO,
                 transformer=transformer,
-                scheduler=scheduler,
+                text_encoder=text_encoder,
+                vae=vae,
+                local_files_only=True,
             )
-            
-            # VAE оптимизации (критично для 16GB)
-            self._pipe.vae.enable_slicing()
-            self._pipe.vae.enable_tiling()
-            success("VAE optimizations: slicing + tiling")
-            
-            # НЕ включаем model_cpu_offload — мы вручную разместили компоненты на GPU
-            # Pipeline будет перемещать тензоры между GPU при необходимости
+            # pipe.to() НЕ вызывать — компоненты уже разнесены вручную
             
             self._loaded = True
-            success("FLUX 2 ready! 2x GPU placement:")
-            info(f"  GPU 0: Transformer")
-            info(f"  GPU 1: Text Encoders + VAE")
+            success("FLUX 2 Klein ready! 2x GPU placement:")
+            info(f"  GPU 0: Transformer (FP8/BF16 layerwise) + VAE")
+            info(f"  GPU 1: Text Encoder (NF4)")
             self._report_vram()
             
+            return self._pipe
+            
         except Exception as e:
-            error(f"Failed to load FLUX 2: {e}")
+            error(f"Failed to load FLUX 2 Klein: {e}")
             import traceback
             traceback.print_exc()
             raise
     
     def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
                  guidance_scale=3.5, num_images=1, seed=None, model_name="FLUX2", **kwargs):
-        """Generate images using FLUX.2 pipeline on 2x GPU."""
-        section("FLUX 2 GENERATION", "⚡")
+        """Generate images using FLUX.2 Klein pipeline on 2x GPU."""
+        section("FLUX 2 KLEIN GENERATION", "⚡")
         info(f"Prompt: {prompt[:80]}...")
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
-        info("2x GPU: GPU0=Transformer, GPU1=TE+VAE")
+        info("2x GPU: GPU0=Transformer(FP8)+VAE, GPU1=TE(NF4)")
         
         pipe = self._load_pipeline()
+        
+        # Кодируем негативный промпт в embeds заранее (negative_prompt в pipe() нет)
+        neg_embeds = None
+        if negative_prompt:
+            neg_embeds, _ = pipe.encode_prompt(
+                prompt=negative_prompt,
+                device=pipe._execution_device,
+            )
         
         from saves import ImageSaver
         
@@ -311,15 +237,18 @@ class Flux2Generator:
             start_time.record()
             
             with torch.inference_mode():
+                gen = (
+                    torch.Generator(device=self._device_0).manual_seed(current_seed)
+                    if current_seed is not None else None
+                )
                 result = pipe(
                     prompt=prompt,
-                    negative_prompt=negative_prompt or None,
+                    negative_prompt_embeds=neg_embeds,
                     width=width,
                     height=height,
                     num_inference_steps=num_steps,
                     guidance_scale=guidance_scale,
-                    generator=torch.Generator(device=self._device_0).manual_seed(current_seed) if current_seed else None,
-                    max_sequence_length=512,
+                    generator=gen,
                     output_type="pil",
                 )
             
