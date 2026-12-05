@@ -13,18 +13,29 @@ echo.
 
 if exist ".venv\Scripts\python.exe" (
     echo [OK] Virtual environment found
-    echo [INFO] Launching main_menu.py...
-    echo.
-    .venv\Scripts\python.exe main_menu.py
 ) else (
-    echo [ERROR] Virtual environment .venv not found
+    echo [INFO] Virtual environment not found. Creating...
     echo.
-    echo Please create it first:
-    echo   createvenv.bat
+
+    where uv >nul 2>nul
+    if errorlevel 1 (
+        echo [INFO] Installing uv...
+        powershell -ExecutionPolicy Bypass -c "irm https://astral.sh/uv/install.ps1 | iex"
+        echo.
+    )
+
+    uv venv .venv
+    if errorlevel 1 (
+        echo [FATAL] Не удалось создать .venv.
+        pause
+        exit /b 1
+    )
+
     echo.
-    pause
-    exit /b 1
+    echo [OK] Virtual environment created.
+    echo [INFO] Run main_menu.py to install dependencies and start.
+    echo.
 )
 
-start py main_menu.py
-cmd /k
+.venv\Scripts\python.exe main_menu.py
+pause

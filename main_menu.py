@@ -28,6 +28,7 @@ from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
 from monitor import SystemMonitor
+from main_utils import detect_cuda_backend, get_torch_packages, ensure_venv, install_dependencies, print_gpu_info
 from colors import (
     project_logo, banner, section, success, error, warning, info,
     separator, Colors
@@ -408,14 +409,52 @@ def clear_model_cache():
     print_system_status()
 
 
+# ====== ЗАВИСИМОСТИ: авто-установка при первом запуске ======
+def _ensure_dependencies():
+    """Проверяет и устанавливает зависимости если нужно.
+
+    Определяет cu-backend по GPU, устанавливает torch/torchvision
+    с правильным CUDA suffix через uv sync или pip.
+    """
+    venv_python = ensure_venv()
+    if not venv_python:
+        error("Не удалось создать .venv. Установите зависимости вручную.")
+        return
+
+    backend = detect_cuda_backend()
+    torch_pkg, tv_pkg = get_torch_packages(backend)
+    info(f"GPU backend: {backend} -> torch=={torch_pkg} torchvision=={tv_pkg}")
+
+    # Проверяем, установлены ли torch и torchvision с правильным cu-backend
+    try:
+        import importlib.metadata as im
+        torch_ver = im.version("torch")
+        if "+" not in torch_ver:
+            raise ValueError
+        installed_backend = torch_ver.split("+")[1]
+        if installed_backend == backend:
+            info(f"torch=={torch_ver} ({backend}) — уже установлен.")
+            return
+        info(f"torch=={torch_ver} ({installed_backend}) != {backend} — обновляем...")
+    except Exception:
+        info("torch не установлен или версия не совпадает — устанавливаем...")
+
+    install_dependencies(venv_python, backend)
+
+
 # ====== ОСНОВНОЕ МЕНЮ ======
 def main():
+    # ── Авто-установка зависимостей ──
+    section("DEPENDENCY CHECK", "📦")
+    _ensure_dependencies()
+
     if not torch.cuda.is_available():
         error("CUDA не доступна. Выход.")
         sys.exit(1)
     gpu_count = torch.cuda.device_count()
 
     project_logo()
+    print_gpu_info()
 
     info(f"GPU: {gpu_count} | VRAM GPU0: {torch.cuda.get_device_properties(0).total_memory/1024**3:.1f} GB")
     if gpu_count > 1:
