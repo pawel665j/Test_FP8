@@ -23,3 +23,6 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Sample/reference scripts (not core)
+# samples/

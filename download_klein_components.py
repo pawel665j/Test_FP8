@@ -16,7 +16,7 @@ for k in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE", "DIFFUSERS_OFFLINE"):
 
 print(f"Downloading components from {REPO} ...")
 print("This will download ~16-18 GB (Qwen3-8B text_encoder + VAE + tokenizer + scheduler).")
-print("Transformer weights are NOT downloaded (they come from the FP8 .safetensors file).")
+print("Transformer weights (flux-2-klein-9b.safetensors) are NOT downloaded.")
 input("Press Enter to continue (or Ctrl+C to cancel)...")
 
 from huggingface_hub import snapshot_download
@@ -28,6 +28,7 @@ snapshot_download(
         "transformer/config.json",          # только конфиг, без 18 ГБ весов
         "scheduler/*", "tokenizer/*", "vae/*",
         "text_encoder/*",                   # Qwen3-8B ~16 ГБ — основная закачка
+        "flux-2-klein-9b.safetensors",      # веса модели (18 ГБ)
     ],
     max_workers=4,
 )

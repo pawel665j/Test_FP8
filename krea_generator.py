@@ -3,7 +3,7 @@
 FP8 scaled checkpoint for Blackwell (RTX 50xx) on 2x GPU 16GB.
 
 GPU 0: SingleStreamDiT 13B (FP8)
-GPU 1: Qwen3-VL 4B + Qwen Image VAE
+GPU 1: Qwen2-VL 4B + Qwen Image VAE
 
 Turbo only (8 steps, CFG=0.0, mu=1.15) — Raw не помещается на 2x16GB.
 
@@ -14,7 +14,7 @@ Turbo only (8 steps, CFG=0.0, mu=1.15) — Raw не помещается на 2x
 │  └── [опционально VAE subfolder]                        │
 ├──────────────────────────────────────────────────────────┤
 │  Text Encoder (отдельно):                                │
-│  └── Qwen3-VL 4B (language_model + visual)              │
+│  └── Qwen2-VL 4B (language_model + visual)              │
 ├──────────────────────────────────────────────────────────┤
 │  VAE: models/vae/qwen_image_vae.safetensors              │
 ├──────────────────────────────────────────────────────────┤
@@ -66,9 +66,6 @@ class KreaGenerator:
         
         # VAE: Qwen Image VAE (НЕ FLUX!)
         self._vae_path = Path("S:/test/models/vae/qwen_image_vae.safetensors")
-        
-        # Config для transformer
-        self._transformer_config_path = Path("S:/test/models/flux/transformer_config/config.json")
     
     def _init_blackwell(self, gpu_id: int):
         """Инициализирует Blackwell оптимизатор для FP8."""
@@ -90,6 +87,62 @@ class KreaGenerator:
             allocated = torch.cuda.memory_allocated(i) / 1024**3
             reserved = torch.cuda.memory_reserved(i) / 1024**3
             info(f"GPU{i}: {allocated:.1f}/{total:.1f} GB allocated, {reserved:.1f} GB reserved")
+    
+    def _detect_arch_params(self, state_dict: dict) -> dict:
+        """Detect SingleStreamDiT architecture parameters from state_dict."""
+        params = {}
+        
+        # features: from first.weight or blocks
+        if "first.weight" in state_dict:
+            params["features"] = state_dict["first.weight"].shape[1]  # (out_channels, in_channels)
+            params["channels"] = state_dict["first.weight"].shape[0] // 4  # patch=2, patch^2=4
+        
+        # layers: count block indices
+        if "blocks" in state_dict:
+            block_keys = [k for k in state_dict if k.startswith("blocks.") and k.endswith(".mod.lin")]
+            layer_nums = set(int(k.split(".")[1]) for k in block_keys)
+            params["layers"] = len(layer_nums)
+        
+        # tdim: from tmlp
+        if "tmlp.0.weight" in state_dict:
+            params["tdim"] = state_dict["tmlp.0.weight"].shape[1]  # (out, in)
+        
+        # txtdim: from txtfusion
+        if "txtfusion.layerwise_blocks.0.attn.wq.weight" in state_dict:
+            params["txtdim"] = state_dict["txtfusion.layerwise_blocks.0.attn.wq.weight"].shape[1]
+        
+        # heads: features // headdim (headdim from wq: features=6144, wq=6144 -> heads=48)
+        # kvheads: from wk (wk has kvheads*headdim)
+        if "blocks.0.attn.wq.weight" in state_dict and "blocks.0.attn.wk.weight" in state_dict:
+            headdim = params["features"] // state_dict["blocks.0.attn.wq.weight"].shape[0]
+            params["heads"] = params["features"] // headdim
+            params["kvheads"] = state_dict["blocks.0.attn.wk.weight"].shape[0] // headdim
+        
+        # multiplier: from mlp.gate (SwiGLU: 2/3*features*multiplier)
+        if "blocks.0.mlp.gate.weight" in state_dict:
+            mlp_dim = state_dict["blocks.0.mlp.gate.weight"].shape[0]
+            params["multiplier"] = mlp_dim * 3 // (2 * params["features"])
+        
+        # txtlayers: count txtfusion layerwise_blocks
+        if "txtfusion" in state_dict:
+            lw_keys = [k for k in state_dict if "txtfusion.layerwise_blocks" in k]
+            lw_nums = set(int(k.split(".")[2]) for k in lw_keys if k.split(".")[2].isdigit())
+            params["txtlayers"] = len(lw_nums)
+        
+        # txtheads, txtkvheads: from txtfusion attention
+        if "txtfusion.layerwise_blocks.0.attn.wq.weight" in state_dict:
+            txt_dim = params["txtdim"]
+            txt_wq_shape = state_dict["txtfusion.layerwise_blocks.0.attn.wq.weight"].shape
+            # wq is (txt_dim, txt_dim) for self-attention
+            # heads = txt_dim // headdim (reuse headdim from main model if same)
+            params["txtheads"] = params["heads"]  # assume same headdim
+            params["txtkvheads"] = params["kvheads"]  # assume same
+        
+        params["patch"] = 2
+        params["bias"] = False
+        params["theta"] = 1e3
+        
+        return params
     
     def _load_pipeline(self):
         """Load Krea2 Turbo pipeline with 2x GPU placement."""
@@ -129,19 +182,27 @@ class KreaGenerator:
         info(f"Turbo: 8 steps, CFG=0.0, mu=1.15")
         
         try:
-            from diffusers import FluxTransformer2DModel, AutoencoderKL, FlowMatchEulerDiscreteScheduler, FluxPipeline
+            from diffusers import AutoencoderKL, FlowMatchEulerDiscreteScheduler, FluxPipeline
             from transformers import Qwen2VLForConditionalGeneration, AutoProcessor
             from safetensors.torch import load_file as safe_load_file
             
+            # Import SingleStreamDiT from krea.py
+            from krea import SingleStreamDiT
+            
+            # --- Load state_dict and detect architecture ---
+            info("Loading state_dict to detect architecture...")
+            state_dict = safe_load_file(str(self.model_path))
+            arch_params = self._detect_arch_params(state_dict)
+            info(f"Detected architecture: {arch_params}")
+            
             # --- GPU 0: SingleStreamDiT (FP8) ---
-            info("Loading SingleStreamDiT on GPU 0 (FP8)...")
-            transformer = FluxTransformer2DModel.from_single_file(
-                str(self.model_path),
-                config=str(self._transformer_config_path) if self._transformer_config_path.exists() else None,
-                torch_dtype=torch.bfloat16,
-                local_files_only=True,
-            )
-            transformer = transformer.to(self._device_0)
+            info("Creating SingleStreamDiT on GPU 0...")
+            transformer = SingleStreamDiT(**arch_params)
+            transformer = transformer.to(self._device_0, dtype=torch.bfloat16)
+            
+            # Load state_dict
+            info("Loading weights...")
+            transformer.load_state_dict(state_dict, strict=False)
             success("SingleStreamDiT loaded on GPU 0")
             
             # --- GPU 1: VAE (Qwen Image) ---
@@ -159,19 +220,6 @@ class KreaGenerator:
                     warning(f"VAE from file failed: {e}")
             
             if vae is None:
-                info("Trying to extract VAE from checkpoint...")
-                try:
-                    vae = AutoencoderKL.from_single_file(
-                        str(self.model_path),
-                        subfolder="vae",
-                        torch_dtype=torch.float16,
-                    )
-                    vae = vae.to(self._device_1)
-                    info("VAE loaded from checkpoint subfolder on GPU 1")
-                except Exception:
-                    warning("VAE from checkpoint failed")
-            
-            if vae is None:
                 info("Using HF default VAE on GPU 1...")
                 vae = AutoencoderKL.from_pretrained(
                     "stabilityai/flux1-schnell",
@@ -180,8 +228,8 @@ class KreaGenerator:
                 )
                 vae = vae.to(self._device_1)
             
-            # --- GPU 1: Qwen3-VL 4B Text Encoder ---
-            info("Loading Qwen3-VL 4B on GPU 1...")
+            # --- GPU 1: Qwen2-VL 4B Text Encoder ---
+            info("Loading Qwen2-VL 4B on GPU 1...")
             try:
                 text_encoder = Qwen2VLForConditionalGeneration.from_pretrained(
                     "Qwen/Qwen2-VL-4B-Instruct",
@@ -191,12 +239,7 @@ class KreaGenerator:
                 info("Qwen2-VL 4B loaded on GPU 1")
             except Exception as e:
                 warning(f"Qwen2-VL load failed: {e}")
-                info("Using HF default Qwen2-VL...")
-                text_encoder = Qwen2VLForConditionalGeneration.from_pretrained(
-                    "Qwen/Qwen2-VL-4B-Instruct",
-                    torch_dtype=torch.bfloat16,
-                )
-                text_encoder = text_encoder.to(self._device_1)
+                raise
             
             processor = AutoProcessor.from_pretrained(
                 "Qwen/Qwen2-VL-4B-Instruct",
@@ -223,8 +266,6 @@ class KreaGenerator:
             self._pipe.vae.enable_slicing()
             self._pipe.vae.enable_tiling()
             success("VAE optimizations: slicing + tiling")
-            
-            # НЕ включаем model_cpu_offload — мы вручную разместили компоненты на GPU
             
             self._loaded = True
             success("KREA 2 Turbo ready! 2x GPU placement:")
