@@ -22,37 +22,88 @@ def quantize_weight(w: torch.Tensor, granularity: str = "row"):
     return q.contiguous(), scale.reshape(())
 
 class FP8Linear(nn.Module):
-    def __init__(self, q, scale, bias=None, granularity="row"):
+    """FP8 Linear с weight_scale + input_scale.
+    
+    Переопределяет _apply чтобы буферы FP8 не умирали при .to(dtype).
+    """
+    
+    def __init__(self, q, weight_scale, input_scale=None, bias=None, granularity="tensor"):
         super().__init__()
         self.granularity = granularity
-        self.register_buffer("weight", q)            # [N,K] row-major -> .t() = col-major
-        self.register_buffer("weight_scale", scale)
+        # weight — плавающий буфер (умрёт при .to(), но это ок — он FP8)
+        # weight_scale — не-плавающий буфер (переживёт .to())
+        # input_scale — не-плавающий буфер (переживёт .to())
+        self.register_buffer("weight", q)                    # [N,K] fp8
+        self.register_buffer("weight_scale", weight_scale)   # scalar fp32
+        self.register_buffer("input_scale", input_scale)     # scalar fp32 или None
         self.register_buffer("bias", bias) if bias is not None else setattr(self, "bias", None)
-
+    
+    def _apply(self, fn):
+        """Override .to() — не приводим FP8 и scale буферы к целевому dtype.
+        
+        torch.nn.Module._apply приводит все buffer к целевому dtype.
+        Для FP8Linear:
+        - weight должен остаться fp8
+        - weight_scale и input_scale должны остаться fp32
+        """
+        # Сохраняем буферы
+        saved_buffers = {k: v for k, v in self._buffers.items()}
+        
+        # Применяем fn к submodule'ам
+        for module in self.children():
+            module._apply(fn)
+        
+        # Восстанавливаем буферы — они не должны менять dtype
+        self._buffers = saved_buffers
+        
+        # Применяем fn к параметрам (bias)
+        for name, param in self.named_parameters(recurse=False):
+            new_param = fn(param)
+            if new_param is not None:
+                delattr(self, name)
+                self.register_parameter(name, new_param)
+        
+        return self
+    
     def _dequant(self, dtype):
-        s = self.weight_scale.t() if self.granularity == "row" else self.weight_scale
+        s = self.weight_scale
         return self.weight.to(dtype) * s.to(dtype)
-
+    
     def forward(self, x):
         N, K = self.weight.shape
         if (not x.is_cuda) or K % 16 or N % 16:
             return F.linear(x, self._dequant(x.dtype), self.bias)
+        
         x2 = x.reshape(-1, K)
+        
+        # Динамическая квантизация input (scale_a)
         if self.granularity == "row":
-            amax = x2.abs().amax(dim=1, keepdim=True).float()   # [M,1]
+            amax = x2.abs().amax(dim=1, keepdim=True).float()
         else:
             amax = x2.abs().amax().float().reshape(())
         sa = (amax / FP8_MAX).clamp(min=1e-12)
         x8 = (x2 * (1.0 / sa).to(x2.dtype)).clamp(-FP8_MAX, FP8_MAX).to(FP8)
+        
+        # scale_b — weight_scale из файла (скаляр или row)
+        sb = self.weight_scale
+        
         try:
             out = torch._scaled_mm(
-                x8, self.weight.t(), scale_a=sa, scale_b=self.weight_scale,
+                x8, self.weight.t(), scale_a=sa, scale_b=sb,
                 bias=None if self.bias is None else self.bias.to(x.dtype),
                 out_dtype=x.dtype)
             out = out[0] if isinstance(out, tuple) else out
         except RuntimeError:
             return F.linear(x, self._dequant(x.dtype), self.bias)
         return out.reshape(*x.shape[:-1], N)
+    
+    @staticmethod
+    def from_linear(lin: nn.Linear, weight, weight_scale, input_scale=None, bias=None):
+        """Создаёт FP8Linear из nn.Linear с готовыми весами и масштабами."""
+        q = weight.to(FP8)
+        ws = weight_scale if weight_scale.numel() == 1 else weight_scale.reshape(())
+        is_ = input_scale if input_scale is None else (input_scale.reshape(()) if input_scale.numel() == 1 else input_scale)
+        return FP8Linear(q, ws, is_, lin.bias.data if lin.bias is not None else None, "tensor")
 
 def convert_linears(model: nn.Module, *, granularity="row", min_numel=1 << 20) -> dict:
     stats = {"converted": 0, "kept_bf16": 0, "already_fp8": 0}
