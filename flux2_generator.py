@@ -117,17 +117,26 @@ class Flux2Generator:
                 BitsAndBytesConfig,
                 Qwen3ForCausalLM,
             )
+            from safetensors.torch import load_file as safe_load_file
             
             REPO = self._repo
             
             # --- GPU 0: Transformer (FP8 checkpoint) ---
-            info("Loading transformer on GPU 0 (FP8 → BF16 layerwise)...")
-            transformer = Flux2Transformer2DModel.from_single_file(
-                str(self.model_path),
-                config=REPO, subfolder="transformer",
+            # diffusers 0.43.0 from_single_file ломается на FP8 Klein
+            # (конвертер пытается torch.chunk от 0-d тензора).
+            # Фикс: грузим BF16 из HF-репо, затем заменяем веса на FP8.
+            info("Loading transformer on GPU 0 (BF16 from HF repo + FP8 weights)...")
+            transformer = Flux2Transformer2DModel.from_pretrained(
+                REPO, subfolder="transformer",
                 torch_dtype=torch.bfloat16,
                 local_files_only=True,
             )
+            
+            # Заменяем BF16 веса на FP8 из локального файла
+            info("Swapping BF16 weights with FP8 checkpoint...")
+            fp8_sd = safe_load_file(str(self.model_path))
+            transformer.load_state_dict(fp8_sd, strict=False)
+            del fp8_sd
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
             # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ
