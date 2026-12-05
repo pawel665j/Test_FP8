@@ -4,11 +4,12 @@
 Главное меню — FLUX 2 + KREA2 TURBO, 2x GPU 16GB FP8.
 Без Forge, без comfyui.
 """
-import os
-import sys
-import json
-import time
 import gc
+import json
+import os
+import subprocess
+import sys
+import time
 from pathlib import Path
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -28,7 +29,10 @@ from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
 from monitor import SystemMonitor
-from main_utils import detect_cuda_backend, get_torch_packages, ensure_venv, install_dependencies, print_gpu_info
+from main_utils import (
+    detect_cuda_backend, get_torch_packages, ensure_venv,
+    install_dependencies, print_gpu_info, audit_dependencies,
+)
 from colors import (
     project_logo, banner, section, success, error, warning, info,
     separator, Colors, cpu_info, ram_info, vram_info,
@@ -409,37 +413,34 @@ def clear_model_cache():
     print_system_status()
 
 
-# ====== ЗАВИСИМОСТИ: авто-установка при первом запуске ======
+# ====== ЗАВИСИМОСТИ: аудит + авто-установка при первом запуске ======
 def _ensure_dependencies():
-    """Проверяет и устанавливает зависимости если нужно.
-
-    Определяет cu-backend по GPU, устанавливает torch/torchvision
-    с правильным CUDA suffix через uv sync или pip.
+    """Аудит ВСЕХ критичных пакетов в целевом venv.
+    Torch не трогается (уже совпал → early return).
+    Diffusers/transformers/bnb доустанавливаются точечно.
+    После установки — smoke-import проверка.
     """
     venv_python = ensure_venv()
     if not venv_python:
-        error("Не удалось создать .venv. Установите зависимости вручную.")
-        return
+        error("Не удалось создать .venv.")
+        sys.exit(1)
 
     backend = detect_cuda_backend()
-    torch_pkg, tv_pkg = get_torch_packages(backend)
-    info(f"GPU backend: {backend} -> torch=={torch_pkg} torchvision=={tv_pkg}")
+    info(f"GPU backend: {backend}")
 
-    # Проверяем, установлены ли torch и torchvision с правильным cu-backend
-    try:
-        import importlib.metadata as im
-        torch_ver = im.version("torch")
-        if "+" not in torch_ver:
-            raise ValueError
-        installed_backend = torch_ver.split("+")[1]
-        if installed_backend == backend:
-            info(f"torch=={torch_ver} ({backend}) — уже установлен.")
-            return
-        info(f"torch=={torch_ver} ({installed_backend}) != {backend} — обновляем...")
-    except Exception:
-        info("torch не установлен или версия не совпадает — устанавливаем...")
+    # 1) Аудит ВСЕХ критичных пакетов в целевом venv
+    missing = audit_dependencies(venv_python, backend, verbose=True)
+    if missing:
+        if not install_dependencies(venv_python, backend):
+            error("Зависимости не приведены в порядок. Выход.")
+            sys.exit(1)
+    else:
+        success("  ✓ Все критичные пакеты совпадают с пинами.")
 
-    install_dependencies(venv_python, backend)
+    # 2) Если работаем НЕ в том venv — перезапуск в нём
+    if Path(sys.executable).resolve() != Path(venv_python).resolve():
+        warning(f"Перезапуск в {venv_python} ...")
+        sys.exit(subprocess.run([venv_python, *sys.argv]).returncode)
 
 
 # ====== ОСНОВНОЕ МЕНЮ ======

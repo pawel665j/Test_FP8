@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -24,6 +25,36 @@ TORCH_VERSIONS = {
 }
 
 PYTORCH_INDEX = "https://download.pytorch.org/whl/cu132"
+
+# === Критичные пакеты и их пины (зеркало requirements.txt) ===
+CRITICAL_PACKAGES = {
+    "diffusers":       "==0.43.0",
+    "transformers":    "==5.24.1",
+    "huggingface_hub": ">=1.32.0,<3.0",
+    "tokenizers":      ">=0.23.1,<0.24.0",
+    "safetensors":     ">=0.8.0",
+    "accelerate":      ">=1.1.0",
+    "bitsandbytes":    "==0.50.2",
+    "gguf":            ">=0.10.0",
+    "sentencepiece":   ">=0.1.91,!=0.1.92",
+    "protobuf":        ">=3.20.3",
+}
+
+# === Smoke-import'ы для критичных пакетов ===
+SMOKE_IMPORTS = {
+    "diffusers": ["Flux2KleinPipeline", "Flux2Transformer2DModel", "AutoencoderKLFlux2"],
+    "transformers": ["Qwen3ForCausalLM", "Qwen2VLForConditionalGeneration"],
+    "bitsandbytes": [],  # нет публичных импортов, только bnb.nn
+    "safetensors": ["safe_open"],
+    "accelerate": [],
+    "huggingface_hub": ["snapshot_download", "try_to_load_from_cache"],
+    "tokenizers": [],
+    "gguf": [],
+    "sentencepiece": [],
+    "protobuf": [],
+    "torch": ["cuda"],
+    "torchvision": [],
+}
 
 
 def detect_cuda_backend() -> str:
@@ -67,90 +98,217 @@ def get_torch_packages(backend: str) -> tuple[str, str]:
     return TORCH_VERSIONS[backend]
 
 
-def install_dependencies(venv_python: str, backend: str, verbose: bool = True) -> bool:
-    """Устанавливает зависимости проекта через uv sync / pip install.
+def get_installed_versions(python_exe: str, names: list) -> dict:
+    """Спрашивает версии у ЦЕЛЕВОГО интерпретатора (не у текущего процесса).
+
+    Returns:
+        dict {name: version_str_or_None}
+    """
+    code = (
+        "import json, importlib.metadata as im\n"
+        f"names = {names!r}\n"
+        "out = {}\n"
+        "for n in names:\n"
+        "    try:\n"
+        "        out[n] = im.version(n)\n"
+        "    except im.PackageNotFoundError:\n"
+        "        out[n] = None\n"
+        "print(json.dumps(out))\n"
+    )
+    try:
+        r = subprocess.run(
+            [python_exe, "-c", code],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0:
+            return {}
+        return json.loads(r.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {}
+
+
+def audit_dependencies(venv_python: str, backend: str, verbose: bool = True) -> list:
+    """Аудит всех критичных пакетов. Возвращает список requirement-строк,
+    которые надо доустановить. Пусто = всё ОК.
 
     Args:
-        venv_python: путь к python в виртуальной среде
-        backend: cu-backend (cu128, cu124, cu121, cu118, cpu)
+        venv_python: путь к python в целевом venv
+        backend: cu-backend
         verbose: выводить ли прогресс
 
     Returns:
-        True если успешно
+        list[str] — пакеты для установки/обновления
+    """
+    torch_ver, tv_ver = get_torch_packages(backend)
+    required = {
+        "torch": f"=={torch_ver}",
+        "torchvision": f"=={tv_ver}",
+        **CRITICAL_PACKAGES,
+    }
+
+    try:
+        from packaging.specifiers import SpecifierSet
+        from packaging.version import Version
+    except ImportError:
+        # packaging ещё нет — ставим всё
+        return [f"{n}{s}" for n, s in required.items()]
+
+    installed = get_installed_versions(venv_python, list(required))
+    missing = []
+    if verbose:
+        from colors import section, success, warning
+        section("DEPENDENCY AUDIT", "🔍")
+    for name, spec in required.items():
+        ver = installed.get(name)
+        ok = False
+        if ver:
+            try:
+                ok = Version(ver) in SpecifierSet(spec)
+            except Exception:
+                ok = False
+        if verbose:
+            if ok:
+                success(f"  ✓ {name:<18} {ver:<20} (need {spec})")
+            else:
+                warning(f"  ⚠ {name:<18} {str(ver or 'НЕТ'):<20} (need {spec}) → установить")
+        if not ok:
+            missing.append(f"{name}{spec}")
+    return missing
+
+
+def import_smoke_test(venv_python: str, verbose: bool = True) -> bool:
+    """Smoke-import критичных модулей через ЦЕЛЕВОЙ интерпретатор.
+
+    Ловит не только версии, но и битые импорты (ABI mismatch, missing symbols).
+
+    Returns:
+        True если все импорты успешны
     """
     if verbose:
-        print(f"\n[INFO] Устанавливаем зависимости (backend={backend})...")
+        from colors import section, success, error
+        section("SMOKE IMPORT TEST", "🧪")
 
-    pyproject = Path(__file__).parent / "pyproject.toml"
-    requirements = Path(__file__).parent / "requirements.txt"
+    code = (
+        "import json, sys\n"
+        "out = {}\n"
+        "for pkg, imports in {}.\n"
+        "    out[pkg] = {{}}\n"
+        "    for imp in imports:\n"
+        "        try:\n"
+        "            mod = __import__(pkg)\n"
+        "            if imp:\n"
+        "                getattr(mod, imp)\n"
+        "            out[pkg][imp or '_'] = 'OK'\n"
+        "        except Exception as e:\n"
+        "            out[pkg][imp or '_'] = f'FAIL: {{e}}'\n"
+        "print(json.dumps(out))\n"
+    ).format(json.dumps(SMOKE_IMPORTS))
 
-    # --- Пробуем uv sync (быстрее, решает зависимости) ---
     try:
-        import subprocess
-        cmd = [venv_python, "-m", "uv", "sync"]
-        if pyproject.exists():
-            cmd = ["uv", "sync", "--python", venv_python]
+        r = subprocess.run(
+            [venv_python, "-c", code],
+            capture_output=True, text=True, timeout=60,
+        )
+        if r.returncode != 0:
             if verbose:
-                print("[INFO] uv sync --python ...")
-            result = subprocess.run(cmd, cwd=str(Path(__file__).parent))
-            if result.returncode == 0:
-                if verbose:
-                    print("[OK] uv sync completed.")
-                return True
-    except FileNotFoundError:
-        pass  # uv не установлен, пробуем pip
-
-    # --- Fallback: pip install -r requirements.txt ---
-    if requirements.exists():
-        pip_cmd = [venv_python, "-m", "pip", "install", "-r", str(requirements)]
-        if backend != "cpu":
-            pip_cmd += ["--extra-index-url", PYTORCH_INDEX]
-        # torch/torchvision устанавливаем отдельно с правильным cu-backend
-        torch_pkg, torchvision_pkg = get_torch_packages(backend)
-        pip_cmd_extra = [
-            venv_python, "-m", "pip", "install",
-            f"torch=={torch_pkg}", f"torchvision=={torchvision_pkg}",
-        ]
-        if backend != "cpu":
-            pip_cmd_extra += ["--extra-index-url", PYTORCH_INDEX]
-
+                error(f"Smoke test stderr: {r.stderr[:200]}")
+            return False
+        results = json.loads(r.stdout.strip().splitlines()[-1])
+        all_ok = True
+        for pkg, imports in results.items():
+            for imp, status in imports.items():
+                if status == "OK":
+                    if verbose:
+                        success(f"  ✓ {pkg}.{imp or '_'}")
+                else:
+                    if verbose:
+                        error(f"  ✗ {pkg}.{imp or '_'} → {status}")
+                    all_ok = False
+        return all_ok
+    except Exception as e:
         if verbose:
-            print(f"[INFO] pip install torch=={torch_pkg} torchvision=={torchvision_pkg} ...")
-        result = subprocess.run(pip_cmd_extra)
-        if result.returncode != 0:
-            if verbose:
-                print("[WARN] torch/torchvision install failed, trying without versions...")
-            subprocess.run([
-                venv_python, "-m", "pip", "install",
-                f"torch=={torch_pkg}", f"torchvision=={torchvision_pkg}",
-                "--extra-index-url", PYTORCH_INDEX,
-            ])
+            error(f"Smoke test error: {e}")
+        return False
 
+
+def install_requirements(venv_python: str, requirements: list, backend: str, verbose: bool = True) -> bool:
+    """Точечная установка пакетов. torch/torchvision — отдельным проходом
+    только с PyTorch-индекса."""
+    if not requirements:
+        return True
+
+    torch_reqs = [r for r in requirements if r.startswith(("torch==", "torchvision=="))]
+    other_reqs = [r for r in requirements if r not in torch_reqs]
+    ok = True
+
+    if torch_reqs:
+        cmd = [venv_python, "-m", "pip", "install", *torch_reqs]
+        if backend != "cpu":
+            cmd += ["--index-url", PYTORCH_INDEX]
         if verbose:
-            print("[INFO] pip install -r requirements.txt ...")
-        result = subprocess.run(pip_cmd)
-        if result.returncode == 0:
-            if verbose:
-                print("[OK] pip install completed.")
-            return True
+            from colors import info
+            info(f"pip install {' '.join(torch_reqs)}")
+        ok &= subprocess.run(cmd).returncode == 0
 
-    if verbose:
-        print("[ERROR] Dependency installation failed.")
-    return False
+    if other_reqs:
+        cmd = [venv_python, "-m", "pip", "install", *other_reqs]
+        if backend != "cpu":
+            cmd += ["--extra-index-url", PYTORCH_INDEX]
+        if verbose:
+            from colors import info
+            info(f"pip install {' '.join(other_reqs)}")
+        ok &= subprocess.run(cmd).returncode == 0
+
+    return ok
+
+
+def install_dependencies(venv_python: str, backend: str, verbose: bool = True) -> bool:
+    """Аудит → точечная доустановка → повторный аудит → smoke-import."""
+    missing = audit_dependencies(venv_python, backend, verbose)
+    if not missing:
+        success = __import__('colors', fromlist=['success']).success
+        success("  ✓ Все зависимости на месте.")
+        return True
+
+    warning = __import__('colors', fromlist=['warning']).warning
+    warning(f"→ Нужно установить/обновить: {len(missing)} пакетов")
+
+    install_ok = install_requirements(venv_python, missing, backend, verbose)
+    if not install_ok:
+        error = __import__('colors', fromlist=['error']).error
+        error("  ✗ pip install вернул ошибку.")
+        return False
+
+    # Повторный аудит — проверяем что реально всё встало
+    still = audit_dependencies(venv_python, backend, verbose=False)
+    if still:
+        error = __import__('colors', fromlist=['error']).error
+        error(f"  ✗ После установки не совпадает: {still}")
+        return False
+
+    # Smoke-import — проверяем что модули реально импортируются
+    if not import_smoke_test(venv_python, verbose=True):
+        error = __import__('colors', fromlist=['error']).error
+        error("  ✗ Smoke-import провалился — битые импорты.")
+        return False
+
+    success = __import__('colors', fromlist=['success']).success
+    success("  ✓ Установка завершена — все пины совпали + smoke-import OK.")
+    return True
 
 
 def ensure_venv(venv_dir: str = ".venv", verbose: bool = True) -> str | None:
-    """Создаёт .venv если нет, возвращает путь к python.
+    """Создаёт .venv если нет, возвращает абсолютный путь к python.
 
     Returns:
-        Путь к python или None при ошибке
+        Абсолютный путь к python или None при ошибке
     """
     venv_python = Path(venv_dir) / "Scripts" / "python.exe" if os.name == "nt" else Path(venv_dir) / "bin" / "python"
 
     if venv_python.exists():
         if verbose:
             print(f"[OK] Virtual environment found: {venv_python}")
-        return str(venv_python)
+        return str(venv_python.resolve())
 
     if verbose:
         print("[INFO] Virtual environment not found. Creating...")
@@ -175,13 +333,13 @@ def ensure_venv(venv_dir: str = ".venv", verbose: bool = True) -> str | None:
 
         if verbose:
             print(f"[OK] Created: {venv_python}")
-        return str(venv_python)
+        return str(venv_python.resolve())
     except FileNotFoundError:
         if verbose:
             print("[WARN] uv not found, falling back to venv module...")
         result = subprocess.run([sys.executable, "-m", "venv", venv_dir])
         if result.returncode == 0:
-            return str(venv_python)
+            return str(venv_python.resolve())
         if verbose:
             print("[FATAL] Не удалось создать .venv.")
         return None
