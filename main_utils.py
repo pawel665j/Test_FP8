@@ -41,6 +41,8 @@ CRITICAL_PACKAGES = {
 }
 
 # === Smoke-import'ы для критичных пакетов ===
+# protobuf убран: модуль называется google.protobuf, а не protobuf.
+# Версия protobuf уже проверяется аудитом версий.
 SMOKE_IMPORTS = {
     "diffusers": ["Flux2KleinPipeline", "Flux2Transformer2DModel", "AutoencoderKLFlux2"],
     "transformers": ["Qwen3ForCausalLM", "Qwen2VLForConditionalGeneration"],
@@ -51,7 +53,6 @@ SMOKE_IMPORTS = {
     "tokenizers": [],
     "gguf": [],
     "sentencepiece": [],
-    "protobuf": [],
     "torch": ["cuda"],
     "torchvision": [],
 }
@@ -188,30 +189,37 @@ def import_smoke_test(venv_python: str, verbose: bool = True) -> bool:
         from colors import section, success, error
         section("SMOKE IMPORT TEST", "🧪")
 
+    # БЕЗ .format: литеральные {} в коде ломали бы .format().
+    # JSON внедряем f-строкой только в spec, остальные строки — обычные.
     code = (
-        "import json, sys\n"
+        "import json\n"
+        f"spec = {json.dumps(SMOKE_IMPORTS)}\n"
         "out = {}\n"
-        "for pkg, imports in {}.\n"
-        "    out[pkg] = {{}}\n"
+        "for pkg, imports in spec.items():\n"
+        "    out[pkg] = {}\n"
+        "    try:\n"
+        "        mod = __import__(pkg)\n"
+        "        out[pkg]['_import'] = 'OK'\n"
+        "    except Exception as e:\n"
+        "        out[pkg]['_import'] = 'FAIL: ' + str(e)\n"
+        "        continue\n"
         "    for imp in imports:\n"
         "        try:\n"
-        "            mod = __import__(pkg)\n"
-        "            if imp:\n"
-        "                getattr(mod, imp)\n"
-        "            out[pkg][imp or '_'] = 'OK'\n"
+        "            getattr(mod, imp)\n"
+        "            out[pkg][imp] = 'OK'\n"
         "        except Exception as e:\n"
-        "            out[pkg][imp or '_'] = f'FAIL: {{e}}'\n"
+        "            out[pkg][imp] = 'FAIL: ' + str(e)\n"
         "print(json.dumps(out))\n"
-    ).format(json.dumps(SMOKE_IMPORTS))
+    )
 
     try:
         r = subprocess.run(
             [venv_python, "-c", code],
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=120,
         )
         if r.returncode != 0:
             if verbose:
-                error(f"Smoke test stderr: {r.stderr[:200]}")
+                error(f"Smoke test stderr: {r.stderr[:300]}")
             return False
         results = json.loads(r.stdout.strip().splitlines()[-1])
         all_ok = True
@@ -219,10 +227,10 @@ def import_smoke_test(venv_python: str, verbose: bool = True) -> bool:
             for imp, status in imports.items():
                 if status == "OK":
                     if verbose:
-                        success(f"  ✓ {pkg}.{imp or '_'}")
+                        success(f"  ✓ {pkg}.{imp}")
                 else:
                     if verbose:
-                        error(f"  ✗ {pkg}.{imp or '_'} → {status}")
+                        error(f"  ✗ {pkg}.{imp} → {status}")
                     all_ok = False
         return all_ok
     except Exception as e:
