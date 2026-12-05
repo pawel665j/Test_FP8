@@ -124,16 +124,17 @@ class Flux2Generator:
             # --- GPU 0: Transformer (FP8 checkpoint) ---
             # diffusers 0.43.0 from_single_file ломается на FP8 Klein
             # (конвертер пытается torch.chunk от 0-d тензора).
-            # Фикс: грузим BF16 из HF-репо, затем заменяем веса на FP8.
-            info("Loading transformer on GPU 0 (BF16 from HF repo + FP8 weights)...")
-            transformer = Flux2Transformer2DModel.from_pretrained(
+            # from_pretrained с subfolder ищет веса в корне репо — не находит.
+            # Фикс: грузим конфиг из HF-репо, создаём модель, подменяем веса.
+            info("Loading transformer config from HF repo...")
+            config = Flux2Transformer2DModel.load_config(
                 REPO, subfolder="transformer",
-                torch_dtype=torch.bfloat16,
                 local_files_only=True,
             )
+            transformer = Flux2Transformer2DModel.from_config(config)
             
-            # Заменяем BF16 веса на FP8 из локального файла
-            info("Swapping BF16 weights with FP8 checkpoint...")
+            # Заменяем веса на FP8 из локального файла
+            info("Loading FP8 weights from checkpoint...")
             fp8_sd = safe_load_file(str(self.model_path))
             transformer.load_state_dict(fp8_sd, strict=False)
             del fp8_sd
