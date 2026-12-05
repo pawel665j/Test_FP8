@@ -1,10 +1,11 @@
 # FLUX.2 Klein + Krea2 — Blackwell sm_120, CUDA 13.2, Python 3.12
 # torch == 2.15.0+cu132 — УЖЕ УСТАНОВЛЕН, НЕ ТРОГАТЬ!
-# torchvision — ТОЛЬКО из cu132-индекса, не с PyPI!
+# torchvision==0.29.2+cu132 — ТОЛЬКО из cu132-индекса, не с PyPI!
+# pip install -r requirements.txt --extra-index-url https://download.pytorch.org/whl/cu132
 
 # === CORE DEEP LEARNING ===
 # torch==2.15.0+cu132  # УЖЕ УСТАНОВЛЕН
-# torchvision==0.29.2+cu132  # ТОЛЬКО из cu132-индекса
+torchvision==0.29.2+cu132  # ТОЛЬКО из cu132-индекса!
 
 # === DIFFUSION ===
 diffusers==0.43.0
