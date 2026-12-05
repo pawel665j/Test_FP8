@@ -25,43 +25,55 @@ class FP8Linear(nn.Module):
     """FP8 Linear с weight_scale + input_scale.
     
     Переопределяет _apply чтобы буферы FP8 не умирали при .to(dtype).
+    
+    Правила:
+    - weight: меняет device, НЕ меняет dtype (остается fp8)
+    - weight_scale, input_scale: меняет device, НЕ меняет dtype (остается fp32)
+    - bias: меняет device И dtype (следует за активациями)
     """
     
     def __init__(self, q, weight_scale, input_scale=None, bias=None, granularity="tensor"):
         super().__init__()
         self.granularity = granularity
-        # weight — плавающий буфер (умрёт при .to(), но это ок — он FP8)
-        # weight_scale — не-плавающий буфер (переживёт .to())
-        # input_scale — не-плавающий буфер (переживёт .to())
         self.register_buffer("weight", q)                    # [N,K] fp8
         self.register_buffer("weight_scale", weight_scale)   # scalar fp32
         self.register_buffer("input_scale", input_scale)     # scalar fp32 или None
         self.register_buffer("bias", bias) if bias is not None else setattr(self, "bias", None)
     
     def _apply(self, fn):
-        """Override .to() — не приводим FP8 и scale буферы к целевому dtype.
+        """Override .to() — защищает FP8 weight и FP32 scales от каста.
         
-        torch.nn.Module._apply приводит все buffer к целевому dtype.
-        Для FP8Linear:
-        - weight должен остаться fp8
-        - weight_scale и input_scale должны остаться fp32
+        fn — это замыкание из Module.to(device, dtype), которое делает:
+            t.to(device, dtype if t.is_floating_point() else None)
+        
+        is_floating_point() == True для FP8 → fn приведёт FP8 к dtype.
+        Мы предотвращаем это, временно убирая буферы из _apply.
         """
-        # Сохраняем буферы
-        saved_buffers = {k: v for k, v in self._buffers.items()}
+        # 1. Сохраняем буферы, которые нужно защитить
+        protected = {}
+        for k in ("weight", "weight_scale", "input_scale"):
+            if k in self._buffers and self._buffers[k] is not None:
+                protected[k] = self._buffers[k]
+                self._buffers[k] = None  # _apply пропустит None
         
-        # Применяем fn к submodule'ам
+        # 2. Применяем fn к submodule'ам и bias (bias должен кастнуться)
         for module in self.children():
             module._apply(fn)
         
-        # Восстанавливаем буферы — они не должны менять dtype
-        self._buffers = saved_buffers
+        # 3. Применяем fn к параметрам (bias)
+        for name, param in self._parameters.items():
+            if param is not None:
+                self._parameters[name] = fn(param)
         
-        # Применяем fn к параметрам (bias)
-        for name, param in self.named_parameters(recurse=False):
-            new_param = fn(param)
-            if new_param is not None:
-                delattr(self, name)
-                self.register_parameter(name, new_param)
+        # 4. Восстанавливаем защищённые буферы — только device, НЕ dtype
+        # fn — это замыкание, которое знает device. Но мы не хотим менять dtype.
+        # Поэтому берём device из fn результата и применяем только к device.
+        probe = fn(torch.zeros(1, dtype=torch.float32, device="cpu"))
+        target_device = probe.device if probe is not None else torch.device("cpu")
+        
+        for k, v in protected.items():
+            # Только device, dtype не трогаем
+            self._buffers[k] = v.to(target_device) if v.device != target_device else v
         
         return self
     
