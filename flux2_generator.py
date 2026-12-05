@@ -46,7 +46,7 @@ class Flux2Generator:
         self.model_path = self._models_dir / self._model_filename
         
         # REPO = источник конфигов, TE, VAE, tokenizers (BF16, gated — нужен HF-токен)
-        self._repo = "black-forest-labs/FLUX.2-klein-base-9B"
+        self._repo = "black-forest-labs/FLUX.2-klein-9B"
     
     def _init_blackwell(self, gpu_id: int):
         """Инициализирует Blackwell оптимизатор."""

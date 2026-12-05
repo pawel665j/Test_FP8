@@ -81,7 +81,7 @@ LOADER_MAP = {
 
 # ── HF-репо для известных архитектур (для проверки кэша) ─────────────────────
 HF_REPO_MAP = {
-    "flux2": "black-forest-labs/FLUX.2-klein-base-9B",
+    "flux2": "black-forest-labs/FLUX.2-klein-9B",
     "flux": "black-forest-labs/FLUX.1-dev",
     "sdxl": "stabilityai/stable-diffusion-xl-base-1.0",
     "sd15": "runwayml/stable-diffusion-v1-5",
