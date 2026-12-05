@@ -40,7 +40,7 @@ class FP8Linear(nn.Module):
         self.register_buffer("input_scale", input_scale)     # scalar fp32 или None
         self.register_buffer("bias", bias) if bias is not None else setattr(self, "bias", None)
     
-    def _apply(self, fn):
+    def _apply(self, fn, recurse=True):
         """Override .to() — защищает FP8 weight и FP32 scales от каста.
         
         fn — это замыкание из Module.to(device, dtype), которое делает:
@@ -48,32 +48,38 @@ class FP8Linear(nn.Module):
         
         is_floating_point() == True для FP8 → fn приведёт FP8 к dtype.
         Мы предотвращаем это, временно убирая буферы из _apply.
+        
+        Используем super()._apply() чтобы сохранить оригинальное поведение:
+        - обход всех буферов (не только protected)
+        - param.grad
+        - no_grad обёртка
+        - requires_grad сохранение
         """
-        # 1. Сохраняем буферы, которые нужно защитить
-        protected = {}
-        for k in ("weight", "weight_scale", "input_scale"):
-            if k in self._buffers and self._buffers[k] is not None:
-                protected[k] = self._buffers[k]
-                self._buffers[k] = None  # _apply пропустит None
+        # 1. Сохраняем буферы, которые нужно защитить (FP8 + scales)
+        keep = {k: v for k, v in self._buffers.items()
+                if v is not None and (v.dtype == torch.float8_e4m3fn or k.endswith("_scale"))}
         
-        # 2. Применяем fn к submodule'ам и bias (bias должен кастнуться)
-        for module in self.children():
-            module._apply(fn)
+        if not keep:
+            return super()._apply(fn, recurse)
         
-        # 3. Применяем fn к параметрам (bias)
-        for name, param in self._parameters.items():
-            if param is not None:
-                self._parameters[name] = fn(param)
+        # 2. ref_device — текущее устройство модуля (КРИТИЧНО для dtype-only вызовов)
+        # .bfloat1() без device создаёт probe на CPU — weight утащится с GPU
+        ref_device = next(iter(keep.values())).device
         
-        # 4. Восстанавливаем защищённые буферы — только device, НЕ dtype
-        # fn — это замыкание, которое знает device. Но мы не хотим менять dtype.
-        # Поэтому берём device из fn результата и применяем только к device.
-        probe = fn(torch.zeros(1, dtype=torch.float32, device="cpu"))
-        target_device = probe.device if probe is not None else torch.device("cpu")
+        # 3. Убираем protected буферы — _apply пропустит None
+        for k in keep:
+            self._buffers[k] = None
         
-        for k, v in protected.items():
-            # Только device, dtype не трогаем
-            self._buffers[k] = v.to(target_device) if v.device != target_device else v
+        # 4. Вызываем super()._apply — оригинальный обход всех буферов + params
+        try:
+            super()._apply(fn, recurse)
+        finally:
+            # 5. Восстанавливаем protected буферы:
+            # probe на ref_device → fn сохранит device (не изменит)
+            probe = fn(torch.zeros(1, dtype=torch.float32, device=ref_device))
+            target_device = probe.device if probe is not None else ref_device
+            for k, v in keep.items():
+                self._buffers[k] = v.to(target_device) if v.device != target_device else v
         
         return self
     
