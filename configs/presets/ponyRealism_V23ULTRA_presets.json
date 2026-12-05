@@ -1,0 +1,35 @@
+{
+  "presets": {
+    "portrait": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, 1girl, solo, {subject}, detailed face, sharp eyes, natural skin texture, skin pores, soft lighting, muted colors, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, cartoon, anime, plastic skin, oversaturated",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 45}
+    },
+    "full_body": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, 1girl, solo, {subject}, full body, standing pose, natural lighting, muted colors, soft shadows, detailed skin, skin pores, perfect anatomy, realistic hands, realistic feet, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, missing limb, cartoon, anime, plastic skin, oversaturated",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 45}
+    },
+    "indoor": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, 1girl, solo, {subject}, full body, indoor, natural window light, muted colors, cozy atmosphere, detailed skin, skin pores, perfect anatomy, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, cartoon, anime, plastic skin, oversaturated, bright colors",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 45}
+    },
+    "outdoor": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, 1girl, solo, {subject}, full body, outdoor, natural daylight, muted colors, soft shadows, detailed skin, skin pores, perfect anatomy, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, cartoon, anime, plastic skin, oversaturated",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 45}
+    }
+  },
+  "styles": {
+    "realistic": "photorealistic, detailed skin, natural lighting",
+    "cinematic": "cinematic lighting, film grain, movie still, muted colors",
+    "soft": "soft lighting, gentle shadows, warm muted tones",
+    "natural": "natural light, soft shadows, muted colors, ambient"
+  },
+  "subjects": {
+    "mature": "mature female, curvy, detailed face",
+    "young": "young female, detailed face, fresh skin",
+    "portrait": "close-up portrait, face centered, looking at camera"
+  }
+}

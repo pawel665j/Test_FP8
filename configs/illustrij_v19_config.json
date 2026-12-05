@@ -1,0 +1,59 @@
+{
+  "devices": {
+    "generation": "cuda:0",
+    "upscale": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\SD_paint\\sd-webui-forge-classic-neo\\models\\Stable-diffusion",
+    "model_filename": "illustrij_v19.safetensors",
+    "torch_dtype": "float16",
+    "force_fp32": true,
+    "use_safetensors": true,
+    "add_watermark": false
+  },
+  "generation": {
+    "prompt": "best view, foot, sole, one sock.very huge woman, nun, undress,",
+    "negative_prompt": "dress, low quality, black, dark, light, slender, businesslike, bad pose,",
+    "width": 832,
+    "height": 1216,
+    "num_steps": 32,
+    "guidance_scale": 4.6,
+    "num_images": 8,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "DPMSolverMultistepScheduler",
+    "algorithm_type": "sde-dpmsolver++",
+    "use_karras_sigmas": true,
+    "solver_order": 2,
+    "clip_skip": 1
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": true,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": true,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": "configs/RealVisXL_V50_presets.json",
+  "upscale": {
+    "enabled": false,
+    "scale": 2,
+    "tile_pad": 88,
+    "parallel": true,
+    "type": "model",
+    "denoise_strength": 0.32,
+    "num_steps": 24,
+    "guidance_scale": 5.5,
+    "tile_width": 832,
+    "tile_height": 1216,
+    "offload_mode": "none",
+    "enable_xformers": false
+  }
+}

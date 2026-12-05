@@ -1,0 +1,25 @@
+# Virtual environment
+.venv/
+__pycache__/
+*.pyc
+
+# Output
+output/
+
+# Models (local copies)
+models/
+
+# Large model files
+*.safetensors
+
+# IDE
+.idea/
+.gigaide/
+.gigacode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

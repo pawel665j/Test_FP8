@@ -1,0 +1,56 @@
+{
+  "devices": {
+    "generation": "cuda:0",
+    "upscale": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\SD_paint\\stable-diffusion-webui-forge-main\\models\\Stable-diffusion",
+    "model_filename": "krea2_turbo_fp8_scaled.safetensors",
+    "torch_dtype": "bfloat16",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false
+  },
+  "generation": {
+    "prompt": "professional portrait photo, detailed skin texture, 8k uhd, cinematic lighting",
+    "negative_prompt": "blurry, low quality, distorted, deformed",
+    "width": 1024,
+    "height": 1024,
+    "num_steps": 28,
+    "guidance_scale": 5.5,
+    "num_images": 1,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_karras_sigmas": true
+  },
+  "output": {
+    "output_dir": "S:/test/output/krea2",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": true,
+    "enable_vae_tiling": true,
+    "enable_attention_slicing": false,
+    "enable_cpu_offload": true,
+    "enable_model_cpu_offload": true
+  },
+  "presets_file": "",
+  "upscale": {
+    "enabled": false,
+    "scale": 2,
+    "tile_pad": 128,
+    "parallel": true,
+    "type": "model",
+    "denoise_strength": 0.3,
+    "num_steps": 34,
+    "guidance_scale": 5.5,
+    "tile_width": 512,
+    "tile_height": 768,
+    "offload_mode": "none",
+    "enable_xformers": false
+  }
+}

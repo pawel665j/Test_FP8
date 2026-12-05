@@ -1,0 +1,45 @@
+{
+  "_description": "Легкий NSFW фильтр. Блокирует только хардкор и запрещенный контент. Софт/арт пропускается.",
+  "enabled": true,
+  "level": "light",
+  "blocked_tags": [
+    "loli",
+    "shota",
+    "child",
+    "underage",
+    "minor",
+    "cp",
+    "rape",
+    "forced",
+    "gore",
+    "snuff",
+    "necro",
+    "bestiality",
+    "zoophilia",
+    "scat",
+    "watersports",
+    "piss",
+    "shit"
+  ],
+  "blocked_patterns": [
+    "\\b(child|kid|baby|toddler|preteen)\\b.*(?:nude|naked|sex|porn)",
+    "\\b(rape|forced|molest|abuse)\\b",
+    "\\b(bestiality|zoophilia|animal sex)\\b",
+    "\\b(snuff|gore|death|murder)\\b.*(?:sex|nude|porn)"
+  ],
+  "model_specific": {
+    "pony": {
+      "note": "Pony модели требуют score тегов — фильтр проверяет исходный промпт ДО добавления тегов",
+      "blocked_pony_tags": ["score_1", "score_2", "score_3"]
+    },
+    "sdxl": {
+      "note": "SDXL с двумя CLIP — проверяем оба энкодера"
+    },
+    "sd15": {
+      "note": "SD 1.5 — стандартная проверка через один CLIP"
+    }
+  },
+  "action": "block",
+  "log_violations": true,
+  "save_blocked_prompts": false
+}

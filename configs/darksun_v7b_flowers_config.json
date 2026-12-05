@@ -1,0 +1,59 @@
+{
+  "devices": {
+    "generation": "cuda:1",
+    "upscale": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\SD_paint\\sd-webui-forge-classic-neo\\models\\Stable-diffusion",
+    "model_filename": "darksun_v7b.safetensors",
+    "torch_dtype": "auto",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false
+  },
+  "generation": {
+    "prompt": "best quality, masterpiece, macro photography, vibrant wildflowers, poppies, daisies, lavender, golden wheat field, morning dew drops on petals, soft sunrise light, misty atmosphere, bees hovering, butterfly resting on flower, shallow depth of field, bokeh background, rolling hills distant, blue sky with wispy clouds, nature documentary style, photorealistic, 8k uhd, highly detailed, serene peaceful mood, dew drops reflecting sunrise, individual pollen grains visible, ant crawling on stem, spider web between blades of grass, morning fog rolling through valley, distant farmhouse with smoke from chimney, red barn, wooden fence, dirt road, wild grass swaying in breeze, dragonfly wings iridescent, ladybug on leaf, caterpillar on stem, ecosystem in harmony, untouched wilderness, conservation area, national park, biodiversity, seasonal transition, late summer early autumn, harvest time, golden hour extending, long shadows, warm color palette, anemone flowers, cornflowers, bluebells, foxgloves, hollyhocks, lupines, delphiniums, asters, chrysanthemums, marigolds, zinnias, cosmos, snapdragons, sweet peas, morning glories, honeysuckle, jasmine, wisteria hanging, climbing roses, thistle flowers, dandelion seeds blowing, milkweed pods, Queen Anne lace, black-eyed Susan, coneflowers, blanket flowers, blazing stars, prairie smoke, pasque flowers, shooting stars, trillium, lady slippers, bleeding hearts, columbines, larkspurs, monkshood, bellflowers, campanulas, gentians, edelweiss, alpine meadow, treeline, permafrost patterns, glacial erratic, kettle lake, peat bog, fen ecosystem, vernal pool, ephemeral stream, riparian buffer, watershed divide, rain shadow effect",
+    "negative_prompt": "blurry, low quality, worst quality, artificial flowers, plastic, cartoon, anime, painting, sketch, oversaturated, people, buildings, cars, urban, pollution, trash",
+    "width": 512,
+    "height": 768,
+    "num_steps": 28,
+    "guidance_scale": 5.5,
+    "num_images": 1,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "DPMSolverMultistepScheduler",
+    "algorithm_type": "sde-dpmsolver++",
+    "use_karras_sigmas": true,
+    "solver_order": 2,
+    "clip_skip": 1
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": false,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": false,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": "",
+  "upscale": {
+    "enabled": true,
+    "scale": 1.8,
+    "tile_pad": 128,
+    "parallel": true,
+    "type": "model",
+    "denoise_strength": 0.28,
+    "num_steps": 30,
+    "guidance_scale": 5.5,
+    "tile_width": 512,
+    "tile_height": 768,
+    "offload_mode": "none",
+    "enable_xformers": false
+  }
+}

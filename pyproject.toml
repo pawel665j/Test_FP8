@@ -1,0 +1,72 @@
+[project]
+name = "stable-diffusion-runner"
+version = "3.0.0"
+description = "Stable Diffusion + FLUX.1/FLUX.2/Krea Multi-Runner with FP8 quantization"
+requires-python = ">=3.12"
+dependencies = [
+    "torch>=2.13.0",
+    "torchvision>=0.18.0",
+    "accelerate>=1.0.0",
+    "bitsandbytes>=0.44.0",
+    "diffusers>=0.31.0",
+    "open-clip-torch>=4.0.0",
+    "transformers>=4.48.0",
+    "safetensors>=0.8.0",
+    "peft>=0.13.0",
+    "numpy>=2.0.0",
+    "Pillow>=10.0.0",
+    "scikit-image>=0.24.0",
+    "kornia>=0.9.0",
+    "blendmodes>=2025",
+    "einops>=0.8.0",
+    "tqdm>=4.66.0",
+    "psutil>=7.0.0",
+    "GitPython>=3.1.0",
+    "diskcache>=5.6.0",
+    "fastapi>=0.109.0",
+    "starlette>=0.36.0",
+    "httpcore>=1.0.0",
+    "httpx>=0.28.0",
+    "inflection>=0.5.0",
+    "jsonmerge>=1.8.0",
+    "lark>=1.1.0",
+    "omegaconf>=2.2.0",
+    "clean-fid>=0.1.35",
+    "facexlib>=0.3.0",
+    "protobuf>=5.0.0",
+    "pytorch-lightning>=2.6.0",
+    "torchdiffeq>=0.2.0",
+    "torchsde>=0.2.0",
+    "gradio-rangeslider>=0.0.8",
+    "gradio-imageslider>=0.0.20",
+    "loadimg>=0.1.0",
+    "huggingface-hub>=0.36.0",
+    "pydantic>=2.14.0",
+    "piexif>=1.1.3",
+    "pillow-avif-plugin>=1.4.0",
+    "resize-right>=0.0.2",
+]
+
+[project.scripts]
+sd-runner = "main_menu:main"
+
+[tool.setuptools.packages.find]
+include = ["prompt", "*.py"]
+
+[dependency-groups]
+dev = [
+    "ipython",
+]
+
+# === НАСТРОЙКИ UV ДЛЯ СТАБИЛЬНОЙ РАБОТЫ ===
+[tool.uv]
+# Разрешаем искать лучшие версии на всех индексах
+index-strategy = "unsafe-best-match"
+# Официальный, стабильный индекс CUDA 13.2 для Windows (Blackwell sm120)
+extra-index-url = ["https://download.pytorch.org/whl/cu132"]
+
+# === FP8 QUANTIZATION SUPPORT ===
+# RTX 50xx (Blackwell, sm120) нативно поддерживает FP8 (E4M3 / E5M2)
+# torch._functorch имеет FP8 support через torch._dynamo и torch.compile
+# bitsandbytes используется для INT4/INT8/FP8 бинг-квантизации
+# diffusers 0.31+ имеет встроенную FP8 поддержку через is_fp8_enabled()

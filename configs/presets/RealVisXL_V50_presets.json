@@ -1,0 +1,41 @@
+{
+  "presets": {
+    "portrait": {
+      "template": "professional portrait photography, {subject}, detailed face, natural skin texture, sharp eyes, soft studio lighting, 85mm lens, f/1.8, bokeh background, photorealistic, 8k uhd",
+      "negative": "blurry, deformed, ugly, bad anatomy, extra fingers, mutated hands, poorly drawn face, cartoon, anime",
+      "recommended": {"width": 1024, "height": 1344, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "landscape": {
+      "template": "{subject}, landscape photography, detailed, natural lighting, scenic, atmospheric, professional, 8k uhd",
+      "negative": "blurry, deformed, ugly, people, buildings, cartoon, anime",
+      "recommended": {"width": 1344, "height": 768, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "cityscape": {
+      "template": "{subject}, architectural photography, detailed buildings, urban, cinematic lighting, professional, 8k uhd",
+      "negative": "blurry, deformed, ugly, cartoon, anime, simple, empty",
+      "recommended": {"width": 1344, "height": 768, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "animal": {
+      "template": "{subject}, wildlife photography, detailed fur, natural habitat, professional, sharp focus, 8k uhd",
+      "negative": "blurry, deformed, ugly, cartoon, anime, 3d render, plastic",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "object": {
+      "template": "{subject}, product photography, detailed, sharp focus, professional lighting, 8k uhd",
+      "negative": "blurry, deformed, ugly, cartoon, anime, people, hands",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "fantasy": {
+      "template": "{subject}, fantasy art, detailed, cinematic lighting, epic, professional, 8k uhd",
+      "negative": "blurry, deformed, ugly, cartoon, simple, photorealistic",
+      "recommended": {"width": 1024, "height": 1344, "guidance_scale": 5.5, "num_steps": 35}
+    }
+  },
+  "styles": {
+    "realistic": "photorealistic, dslr, natural lighting",
+    "cinematic": "cinematic lighting, film grain, movie still",
+    "studio": "studio lighting, softbox, professional",
+    "natural": "natural light, soft shadows, ambient",
+    "dramatic": "dramatic lighting, high contrast, moody"
+  }
+}

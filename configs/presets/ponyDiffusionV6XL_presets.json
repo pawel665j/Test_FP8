@@ -1,0 +1,41 @@
+{
+  "presets": {
+    "portrait": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, {subject}, detailed face, expressive eyes, soft lighting, muted colors, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, cartoon, anime, plastic skin, oversaturated",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "full_body": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, {subject}, full body, standing pose, natural lighting, muted colors, soft shadows, perfect anatomy, realistic hands, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, missing limb, cartoon, anime, plastic skin, oversaturated",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "anime": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, {subject}, anime style, vibrant colors, detailed eyes, clean line art, soft shading, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, photorealistic, 3d render, western cartoon, plastic skin",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 35}
+    },
+    "furry": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, {subject}, furry, anthropomorphic, detailed fur, expressive eyes, natural lighting, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, human skin, bald, oversaturated",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "nsfw": {
+      "template": "score_9, score_8_up, score_7_up, BREAK, {subject}, explicit, detailed skin, natural lighting, soft shadows, photorealistic, 8k uhd, masterpiece",
+      "negative": "score_4, score_5, score_6, blurry, deformed, ugly, bad anatomy, extra limbs, mutated, cartoon, anime, plastic skin, child, loli",
+      "recommended": {"width": 832, "height": 1216, "guidance_scale": 5.5, "num_steps": 40}
+    }
+  },
+  "styles": {
+    "realistic": "photorealistic, detailed skin, natural lighting, muted colors",
+    "cinematic": "cinematic lighting, film grain, movie still, dramatic shadows",
+    "soft": "soft lighting, gentle shadows, warm muted tones, dreamy atmosphere",
+    "natural": "natural light, soft shadows, ambient lighting, realistic colors"
+  },
+  "subjects": {
+    "woman": "1girl, solo, female, detailed face",
+    "man": "1boy, solo, male, detailed face",
+    "couple": "1girl, 1boy, couple, detailed faces",
+    "creature": "fantasy creature, detailed fur/scales, majestic"
+  }
+}

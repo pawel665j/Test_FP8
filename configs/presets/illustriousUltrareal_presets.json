@@ -1,0 +1,57 @@
+{
+  "presets": {
+    "portrait": {
+      "template": "facial portrait, head shot, face centered, looking at camera, {subject}, {style}, soft natural lighting, sharp focus on eyes, detailed skin texture, professional photography",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, cropped, out of frame, extra fingers, mutated hands, poorly drawn hands, poorly drawn face",
+      "recommended": {"width": 1024, "height": 1344, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "medium_shot": {
+      "template": "medium shot, waist up, {subject}, {style}, natural lighting, detailed skin, sharp focus, professional photo, 8k uhd",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, cropped, out of frame, extra fingers, mutated hands",
+      "recommended": {"width": 1024, "height": 1344, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "candid": {
+      "template": "candid photo, natural pose, {subject}, {style}, environmental portrait, natural lighting, lifestyle photography, authentic moment",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, cropped, posed, artificial, studio lighting",
+      "recommended": {"width": 1024, "height": 1344, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "architecture": {
+      "template": "{subject}, architectural photography, detailed, sharp focus, professional, cinematic lighting, 8k uhd",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, people, blurry background",
+      "recommended": {"width": 1216, "height": 832, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "landscape": {
+      "template": "{subject}, landscape photography, detailed, natural lighting, scenic, atmospheric, professional",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, people, buildings",
+      "recommended": {"width": 1344, "height": 768, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "scifi": {
+      "template": "{subject}, sci-fi concept art, detailed, cinematic lighting, futuristic, professional, 8k uhd",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, cartoon, anime",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 40}
+    },
+    "macro": {
+      "template": "{subject}, macro photography, extreme detail, shallow depth of field, professional, sharp focus",
+      "negative": "blurry, deformed, ugly, duplicate, watermark, signature, text, wide angle, far away",
+      "recommended": {"width": 1024, "height": 1024, "guidance_scale": 5.5, "num_steps": 40}
+    }
+  },
+  "styles": {
+    "realistic": "photorealistic, dslr, 85mm lens, f/1.8, shallow depth of field",
+    "cinematic": "cinematic lighting, film grain, anamorphic, color graded, movie still",
+    "natural": "natural light, soft shadows, ambient, documentary style",
+    "studio": "studio lighting, softbox, white background, professional headshot",
+    "dramatic": "dramatic lighting, high contrast, chiaroscuro, moody, shadows",
+    "cyberpunk": "cyberpunk, neon lights, rain, futuristic city, blade runner style",
+    "vintage": "vintage film, retro color, analog photography, grainy, 1970s"
+  },
+  "subjects": {
+    "woman": "beautiful woman, detailed face",
+    "man": "handsome man, detailed face",
+    "city": "futuristic cityscape, detailed buildings, atmospheric",
+    "nature": "natural landscape, mountains, forest, detailed",
+    "robot": "futuristic robot, detailed mechanical parts, chrome",
+    "space": "space station, nebula, stars, sci-fi",
+    "underwater": "underwater city, coral, fish, bioluminescence"
+  }
+}

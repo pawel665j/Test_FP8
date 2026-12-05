@@ -1,0 +1,59 @@
+{
+  "devices": {
+    "generation": "cuda:1",
+    "upscale": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\SD_paint\\sd-webui-forge-classic-neo\\models\\Stable-diffusion",
+    "model_filename": "darksun_v7b.safetensors",
+    "torch_dtype": "auto",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false
+  },
+  "generation": {
+    "prompt": "best quality, masterpiece, sitting, sole to us, raise leg, huge mature woman, very wide hips, very large breasts, enormous breasts, dressed, sweater, jeans, bare feet, foot, sole, toes, beautiful, blonde, green eyes, red patterned sweater, beautiful toes, big eyes, short braids, many braids,",
+    "negative_prompt": "Low quality, cartoon, comic, text, watermark, freak, mutant, mutated toes, many toes, few toes, small, skinny, slender, bad anatomy, bokeh,",
+    "width": 512,
+    "height": 768,
+    "num_steps": 26,
+    "guidance_scale": 5.5,
+    "num_images": 6,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "DPMSolverMultistepScheduler",
+    "algorithm_type": "sde-dpmsolver++",
+    "use_karras_sigmas": true,
+    "solver_order": 2,
+    "clip_skip": 1
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": false,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": false,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": "",
+  "upscale": {
+    "enabled": true,
+    "scale": 1.6,
+    "tile_pad": 128,
+    "parallel": true,
+    "type": "model",
+    "denoise_strength": 0.28,
+    "num_steps": 30,
+    "guidance_scale": 5.5,
+    "tile_width": 512,
+    "tile_height": 768,
+    "offload_mode": "none",
+    "enable_xformers": false
+  }
+}

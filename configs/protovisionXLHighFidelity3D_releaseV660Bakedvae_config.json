@@ -1,0 +1,59 @@
+{
+  "devices": {
+    "generation": "cuda:1",
+    "upscale": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\SD_paint\\sd-webui-forge-classic-neo\\models\\Stable-diffusion",
+    "model_filename": "protovisionXLHighFidelity3D_releaseV660Bakedvae.safetensors",
+    "torch_dtype": "float16",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false
+  },
+  "generation": {
+    "prompt": "",
+    "negative_prompt": "",
+    "width": 832,
+    "height": 1216,
+    "num_steps": 30,
+    "guidance_scale": 5.5,
+    "num_images": 1,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "DPMSolverMultistepScheduler",
+    "algorithm_type": "sde-dpmsolver++",
+    "use_karras_sigmas": true,
+    "solver_order": 2,
+    "clip_skip": 1
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": true,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": true,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": "configs/RealVisXL_V50_presets.json",
+  "upscale": {
+    "enabled": true,
+    "scale": 2,
+    "tile_pad": 64,
+    "parallel": true,
+    "type": "model",
+    "denoise_strength": 0.32,
+    "num_steps": 24,
+    "guidance_scale": 5.5,
+    "tile_width": 832,
+    "tile_height": 1216,
+    "offload_mode": "none",
+    "enable_xformers": false
+  }
+}
