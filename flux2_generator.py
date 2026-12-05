@@ -113,11 +113,15 @@ class Flux2Generator:
                 Flux2Transformer2DModel,
                 AutoencoderKLFlux2,
             )
+            from diffusers.utils import logging as dlogging
             from transformers import (
                 BitsAndBytesConfig,
                 Qwen3ForCausalLM,
             )
             from safetensors.torch import load_file as safe_load_file
+            
+            # Подавить спам от diffusers
+            dlogging.set_verbosity_error()
             
             REPO = self._repo
             
@@ -175,6 +179,7 @@ class Flux2Generator:
                 ),
                 device_map={"": 1},
                 local_files_only=True,
+                low_cpu_mem_usage=True,
             )
             success("Text encoder loaded on GPU 1 (NF4 ~5-6 GB)")
             
@@ -214,13 +219,31 @@ class Flux2Generator:
         
         pipe = self._load_pipeline()
         
-        # Кодируем негативный промпт в embeds заранее (negative_prompt в pipe() нет)
+        # ===== Фикс device mismatch: считаем embeds заранее и тащим на cuda:0 =====
+        # Text Encoder на GPU1 генерирует embeds на cuda:1, но transformer на cuda:0.
+        # Pipeline сам не переносит embeds между GPU — нужно сделать вручную.
+        info("Encoding prompt on GPU 1 (text encoder)...")
+        prompt_embeds, pooled_prompt_embeds = pipe.encode_prompt(
+            prompt=prompt,
+            device=pipe._execution_device,  # cuda:0, но text_encoder реально на cuda:1
+        )
+        # text_encoder живёт на cuda:1 → embeds получились на cuda:1
+        # Переносим на cuda:0, где transformer
+        prompt_embeds = prompt_embeds.to(self._device_0)
+        if pooled_prompt_embeds is not None:
+            pooled_prompt_embeds = pooled_prompt_embeds.to(self._device_0)
+
         neg_embeds = None
+        neg_pooled_embeds = None
         if negative_prompt:
-            neg_embeds, _ = pipe.encode_prompt(
+            neg_embeds, neg_pooled_embeds = pipe.encode_prompt(
                 prompt=negative_prompt,
                 device=pipe._execution_device,
             )
+            neg_embeds = neg_embeds.to(self._device_0)
+            if neg_pooled_embeds is not None:
+                neg_pooled_embeds = neg_pooled_embeds.to(self._device_0)
+        success("Prompt encoded, moved to GPU 0")
         
         from saves import ImageSaver
         
@@ -252,8 +275,11 @@ class Flux2Generator:
                     if current_seed is not None else None
                 )
                 result = pipe(
-                    prompt=prompt,
+                    prompt=None,
+                    prompt_embeds=prompt_embeds,
+                    pooled_prompt_embeds=pooled_prompt_embeds,
                     negative_prompt_embeds=neg_embeds,
+                    negative_pooled_prompt_embeds=neg_pooled_embeds,
                     width=width,
                     height=height,
                     num_inference_steps=num_steps,
