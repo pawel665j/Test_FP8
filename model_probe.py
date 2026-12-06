@@ -100,8 +100,7 @@ RULES = [
     # ---- Wan (timepos_embed + temporal_blocks) ----
     dict(id="wan", priority=85,
          all=("timepos_embed.",),
-         none=(),
-         shape=(("timepos_embed.", None),)),  # placeholder
+         none=()),
 
     # ---- Qwen Image (txt_norm.weight + img_in.weight) ----
     dict(id="qwen_image", priority=85,
@@ -143,7 +142,11 @@ RULES = [
          all=("chroma_",),
          none=()),
 
-    # ---- FLUX.1 dev/schnell (double_blocks + single_transformer_blocks) ----
+    # ---- FLUX.1 dev/schnell (double_blocks + single_blocks) ----
+    dict(id="flux", priority=70,
+         all=("double_blocks.", "single_blocks."),
+         none=("distilled_guidance_layer.",)),
+    # ---- FLUX.1 diffusers-формат (double_blocks + single_transformer_blocks) ----
     dict(id="flux", priority=70,
          all=("double_blocks.", "single_transformer_blocks."),
          none=("distilled_guidance_layer.",)),
@@ -226,7 +229,7 @@ QUANT_DTYPES = {
     "F8_E4M3": "fp8",
     "F8_E5M2": "fp8",
     "NF4": "nf4",
-    "INT8": "int8",
+    "I8": "int8",
 }
 
 SCALE_HINTS = ("scale_weight", "weight_scale", "scaled_fp8", "input_scale", "scale")
@@ -290,18 +293,19 @@ def _detect_legacy(hdr: dict, name_lower: str) -> Optional[str]:
         if not pfx_keys:
             continue
 
-        if "double_stream_modulation_img" in pfx_keys:
+        pfx_str = " ".join(pfx_keys)
+        if "double_stream_modulation_img" in pfx_str:
             return "flux2"
-        if "flux3_transformer" in pfx_keys:
+        if "flux3_transformer" in pfx_str:
             return "flux3"
-        if "txtfusion" in pfx_keys and "mod.lin" in pfx_keys:
+        if "txtfusion" in pfx_str and "mod.lin" in pfx_str:
             return "krea2"
-        if "joint_blocks" in pfx_keys:
+        if "joint_blocks" in pfx_str:
             return "sd3"
-        if "double_blocks" in pfx_keys and "single_transformer_blocks" in pfx_keys:
+        if "double_blocks" in pfx_str and "single_transformer_blocks" in pfx_str:
             return "flux"
-        if "input_blocks" in pfx_keys and "output_blocks" in pfx_keys:
-            return "sdxl" if "up_blocks" in pfx_keys else "sd15"
+        if "input_blocks" in pfx_str and "output_blocks" in pfx_str:
+            return "sdxl" if "up_blocks" in pfx_str else "sd15"
 
     return None
 

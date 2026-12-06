@@ -30,7 +30,7 @@ from model_detector import probe_file, probe_gpu, detect_model_format, read_head
 # ── Вердикт: model_type → загрузчик / пайплайн / TE ──────────────────────────
 LOADER_MAP = {
     "flux2": dict(
-        loader="Flux2Transformer2DModel.from_single_file(config=REPO, subfolder='transformer')",
+        loader="convert FP8→BF16 → from_config(config=REPO, subfolder='transformer') + load_state_dict(assign=True) + enable_layerwise_casting(fp8, bf16)",
         pipeline="Flux2KleinPipeline (klein) / Flux2Pipeline (dev)",
         te="Qwen3-8B (klein) / Mistral3-24B (dev)",
         note="НЕ FluxTransformer2DModel — это класс FLUX.1, упадёт KeyError 'time_in.in_layer.bias'.",
@@ -80,6 +80,14 @@ LOADER_MAP = {
 }
 
 # ── HF-репо для известных архитектур (для проверки кэша) ─────────────────────
+def _repo_for(path, mt):
+    """Выбор HF-репо по имени файла."""
+    if mt == "flux2":
+        return ("black-forest-labs/FLUX.2-klein-base-9B"
+                if "base" in Path(path).name.lower()
+                else "black-forest-labs/FLUX.2-klein-9B")
+    return HF_REPO_MAP.get(mt, None)
+
 HF_REPO_MAP = {
     "flux2": "black-forest-labs/FLUX.2-klein-9B",
     "flux": "black-forest-labs/FLUX.1-dev",
@@ -114,16 +122,16 @@ def classify_quant_recipe(hdr: dict):
 
 
 def estimate_bf16_gb(entry: dict) -> float:
-    """ГРУБАЯ оценка VRAM весов в BF16 (для предупреждения о 16GB)."""
-    disk = entry.get("disk_gb", 0.0)
-    dt = entry.get("dtypes", {})
-    if dt.get("U8") and entry.get("scale_keys_total", 0):
-        return disk * 4.0  # nvfp4 упакован ~0.5 B/param
-    if dt.get("F8_E4M3") or dt.get("F8_E5M2"):
-        return disk * 2.0  # fp8 ~1 B/param → bf16 2 B/param
-    if dt.get("F32"):
-        return disk * 0.5
-    return disk
+    """Оценка VRAM весов в BF16 по dtype-разбивке."""
+    BYTES = {"F64": 8, "F32": 4, "F16": 2, "BF16": 2, "F8_E4M3": 1, "F8_E5M2": 1, "I8": 1, "U8": 1, "I16": 2, "I32": 4, "I64": 8}
+    total = 0.0
+    gb_by_dtype = entry.get("gb_by_dtype", {})
+    for dt, gb in gb_by_dtype.items():
+        params_gb = gb / BYTES.get(dt, 2)
+        if dt == "U8" and entry.get("quant_recipe", {}).get("nvfp4"):
+            params_gb *= 2  # nvfp4: U8 упакован, но params = 2x
+        total += params_gb * 2  # BF16 = 2 байта на параметр
+    return total
 
 
 # ── Проверка HF-компонентов в кэше (try_to_load_from_cache) ─────────────────
@@ -145,6 +153,8 @@ def check_hf_cache(repo_id: str) -> dict:
         "vae/config.json",
         "tokenizer/tokenizer_config.json",
         "scheduler/scheduler_config.json",
+        "vae/diffusion_pytorch_model.safetensors",
+        "text_encoder/model.safetensors.index.json",
     ]
     return {
         f: isinstance(try_to_load_from_cache(repo_id, f), str)
@@ -221,8 +231,14 @@ def print_entry(entry: dict, recipes: Counter, fmt: tuple):
         success(f"≈ {bf16:.1f} GB в BF16 — влезает в 16 GB.")
 
     # ── HF Cache Check ──
-    if mt in HF_REPO_MAP:
-        print_hf_cache_status(HF_REPO_MAP[mt])
+    # Определяем репо по имени файла
+    repo = None
+    if mt == "flux2":
+        repo = _repo_for(entry.get("name", ""), mt)
+    else:
+        repo = HF_REPO_MAP.get(mt)
+    if repo:
+        print_hf_cache_status(repo)
 
 
 # ── Режимы ──────────────────────────────────────────────────────────────────

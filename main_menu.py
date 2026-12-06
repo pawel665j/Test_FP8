@@ -226,14 +226,17 @@ def print_system_status():
 
 # ====== ОБЩИЙ ГЕНЕРАТОР КОНФИГА ======
 def make_config_template(model_path: Path, detector_type: str) -> dict:
-    """Создаёт шаблон конфига для FLUX2 или KREA2."""
+    """Создаёт шаблон конфига для FLUX2 или KREA2.
+    Значения соответствуют фактическим параметрам генератора.
+    """
+    is_base = "base" in model_path.name.lower()
     if detector_type == "flux2":
         return {
             "devices": {"generation": "cuda:0", "upscale": "cuda:1"},
             "model": {
                 "models_dir": str(model_path.parent),
                 "model_filename": model_path.name,
-                "torch_dtype": "float16",
+                "torch_dtype": "bfloat16",
                 "use_safetensors": True
             },
             "generation": {
@@ -241,19 +244,19 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
                 "negative_prompt": "",
                 "width": 832,
                 "height": 1216,
-                "num_steps": 20,
-                "guidance_scale": 3.5,
+                "num_steps": 32 if is_base else 8,
+                "guidance_scale": 4.0 if is_base else 1.0,
                 "num_images": 1,
                 "seed": None
             },
-            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": True},
+            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": False},
             "output": {"output_dir": "S:/test/output/flux2", "format": "PNG", "quality": 100},
             "performance": {
                 "enable_vae_slicing": True,
                 "enable_vae_tiling": True,
                 "enable_attention_slicing": False,
                 "enable_cpu_offload": False,
-                "enable_model_cpu_offload": True
+                "enable_model_cpu_offload": False
             }
         }
     else:  # krea2
@@ -262,7 +265,7 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
             "model": {
                 "models_dir": str(model_path.parent),
                 "model_filename": model_path.name,
-                "torch_dtype": "float16",
+                "torch_dtype": "bfloat16",
                 "use_safetensors": True
             },
             "generation": {
@@ -275,14 +278,14 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
                 "num_images": 1,
                 "seed": None
             },
-            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": True},
+            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": False},
             "output": {"output_dir": "S:/test/output/krea2", "format": "PNG", "quality": 100},
             "performance": {
                 "enable_vae_slicing": True,
                 "enable_vae_tiling": True,
                 "enable_attention_slicing": False,
                 "enable_cpu_offload": False,
-                "enable_model_cpu_offload": True
+                "enable_model_cpu_offload": False
             }
         }
 
@@ -340,9 +343,11 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     probe_one(model_path)
 
     # 2. Выбор конфига
-    configs_dir = Path("configs")
-    prefix = "flux2" if model_type == "FLUX 2" else "krea"
-    configs = [c for c in configs_dir.glob(f"*{prefix}*.json") if "_presets" not in c.name]
+    configs_dir = CONFIGS_DIR
+    if model_type == "FLUX 2":
+        configs = sorted({c for p in ("*flux2*.json", "*flux-2*.json") for c in configs_dir.glob(p) if "_presets" not in c.name})
+    else:
+        configs = [c for c in configs_dir.glob("*krea*.json") if "_presets" not in c.name]
 
     if not configs:
         info(f"No {model_type} config found. Creating template...")
@@ -370,21 +375,35 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     else:
         config_path = str(configs[0])
 
+    # Подменяем пути ДО создания AppConfig, чтобы validate_config не упал
     app_config = AppConfig(config_path)
     app_config.raw_config["model"]["models_dir"] = str(model_path.parent)
     app_config.raw_config["model"]["model_filename"] = model_path.name
 
-    # Авто-пресет: base → 32/4.0, distilled → 8/1.0
+    # Авто-пресет: base → 32/4.0, distilled → 8/1.0 (мягко — только если ключа нет)
     is_base_model = "base" in model_path.name.lower()
     if model_type == "FLUX 2":
+        gen = app_config.raw_config["generation"]
         if is_base_model:
-            app_config.raw_config["generation"]["num_steps"] = 32
-            app_config.raw_config["generation"]["guidance_scale"] = 4.0
-            info("Пресет: base 32/4.0")
+            if "num_steps" not in gen:
+                gen["num_steps"] = 32
+                info("Пресет: base 32/4.0 (num_steps из конфига)")
+            elif gen["num_steps"] != 32:
+                info(f"Пресет base: конфиг {gen['num_steps']} → пресет 32")
+            if "guidance_scale" not in gen:
+                gen["guidance_scale"] = 4.0
+            elif gen["guidance_scale"] != 4.0:
+                info(f"Пресет base: конфиг {gen['guidance_scale']} → пресет 4.0")
         else:
-            app_config.raw_config["generation"]["num_steps"] = 8
-            app_config.raw_config["generation"]["guidance_scale"] = 1.0
-            info("Пресет: distilled 8/1.0")
+            if "num_steps" not in gen:
+                gen["num_steps"] = 8
+                info("Пресет: distilled 8/1.0 (num_steps из конфига)")
+            elif gen["num_steps"] != 8:
+                info(f"Пресет distilled: конфиг {gen['num_steps']} → пресет 8")
+            if "guidance_scale" not in gen:
+                gen["guidance_scale"] = 1.0
+            elif gen["guidance_scale"] != 1.0:
+                info(f"Пресет distilled: конфиг {gen['guidance_scale']} → пресет 1.0")
 
     # 3. Цикл генерации — generator создаётся ОДИН РАЗ, unload в конце
     generator = generator_class(app_config)
