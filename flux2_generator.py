@@ -51,7 +51,9 @@ class Flux2Generator:
         # REPO = источник конфигов, TE, VAE, tokenizers (BF16, gated — нужен HF-токен)
         # base = недистиллированная (CFG нужен), distilled = дистиллированная (CFG отключён)
         is_base = "base" in self._model_filename.lower()
-        self._repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
+        components_dir = Path(self.cfg.get("model", {}).get("components_dir", "S:/test/models"))
+        name = "FLUX.2-klein-base-9B" if is_base else "FLUX.2-klein-9B"
+        self._repo = str(components_dir / name)
         self._is_base = is_base
         
         # Путь к конвертированному BF16 чекпоинту (сохраняется в _converted/ subdir)
@@ -170,19 +172,15 @@ class Flux2Generator:
             # from_pretrained с subfolder ищет веса в корне репо — не находит.
             # Фикс: грузим конфиг из HF-репо, создаём модель, подменяем веса.
             # Фолбэк: base и distilled имеют идентичную архитектуру, конфиг от distilled подойдёт.
-            info("Loading transformer config from HF repo...")
-            try:
-                config = Flux2Transformer2DModel.load_config(
-                    REPO, subfolder="transformer",
-                    local_files_only=True,
+            info("Loading transformer config from local folder...")
+            import json
+            config_path = Path(REPO) / "transformer" / "config.json"
+            if not config_path.exists():
+                raise FileNotFoundError(
+                    f"Transformer config not found: {config_path}\n"
+                    f"Проверьте что папка {REPO}/transformer/config.json существует"
                 )
-            except Exception:
-                warning(f"{REPO} не в кэше → фолбэк на FLUX.2-klein-9B")
-                REPO = "black-forest-labs/FLUX.2-klein-9B"
-                config = Flux2Transformer2DModel.load_config(
-                    REPO, subfolder="transformer",
-                    local_files_only=True,
-                )
+            config = json.loads(config_path.read_text("utf-8"))
             
             # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
             info("Loading converted BF16 weights from checkpoint...")
@@ -211,7 +209,7 @@ class Flux2Generator:
             # (_execution_device берётся от первого модуля = vae)
             info("Loading VAE on GPU 0...")
             vae = AutoencoderKLFlux2.from_pretrained(
-                REPO, subfolder="vae",
+                str(Path(REPO) / "vae"),
                 torch_dtype=torch.bfloat16,
                 local_files_only=True,
             )
@@ -235,7 +233,7 @@ class Flux2Generator:
             # BF16 ≈ 16.4 ГБ не влезет в 15.9 ГБ → NF4 ≈ 5-6 ГБ
             info("Loading Qwen3-8B text encoder on GPU 1 (NF4)...")
             text_encoder = Qwen3ForCausalLM.from_pretrained(
-                REPO, subfolder="text_encoder",
+                str(Path(REPO) / "text_encoder"),
                 quantization_config=BitsAndBytesConfig(
                     load_in_4bit=True,
                     bnb_4bit_quant_type="nf4",
@@ -252,7 +250,7 @@ class Flux2Generator:
             # Конструктор принимает: transformer, text_encoder, vae (torch_dtype НЕ нужен)
             info("Creating Flux2KleinPipeline (2x GPU)...")
             self._pipe = Flux2KleinPipeline.from_pretrained(
-                REPO,
+                str(Path(REPO)),
                 transformer=transformer,
                 text_encoder=text_encoder,
                 vae=vae,
