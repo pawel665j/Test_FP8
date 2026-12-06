@@ -49,13 +49,7 @@ class ImageSaver:
         ext = ext_map.get(self.fmt, ".jpeg")
 
         filename = f"{timestamp}_{seed_short}{suffix}{ext}"
-        
-        # ---- изменение 2: подпапка с именем модели ----
-        # Очищаем имя модели от недопустимых символов (опционально)
-        safe_model_name = model_name.replace('/', '_').replace('\\', '_')
-        model_folder = self.output_dir / safe_model_name
-        model_folder.mkdir(parents=True, exist_ok=True)
-        output_path = model_folder / filename
+        output_path = self.output_dir / filename
 
         # Метаданные остаются без изменений
         sd_metadata = (

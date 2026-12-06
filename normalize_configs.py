@@ -5,6 +5,8 @@ import json
 import os
 import sys
 from pathlib import Path
+
+sys.stdout.reconfigure(encoding="utf-8")
 from collections import OrderedDict
 from typing import Any
 
@@ -142,4 +144,56 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
             print(f"[!] Error processing {model_path.name}: {e}")
 
     return created_configs
+
+
+def fix_output_dirs() -> list[Path]:
+    """Обновляет output_dir во всех конфигах: убирает суффикс типа модели.
+    
+    Было:  S:/test/output/flux2
+    Стало: S:/test/output
+    
+    Возвращает список обновлённых файлов.
+    """
+    from config_defaults import is_converted
+    updated: list[Path] = []
+    for cfg_path in CONFIGS_DIR.glob("*.json"):
+        if "_presets" in cfg_path.name or is_converted(cfg_path.stem):
+            continue
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+
+            old_out = cfg.get("output", {}).get("output_dir", "")
+            new_out = str(Path(old_out).parent) if old_out.startswith("S:/test/output/") else old_out
+
+            if old_out and old_out != new_out:
+                cfg.setdefault("output", {})["output_dir"] = new_out
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, indent=2, ensure_ascii=False)
+                print(f"[~] {cfg_path.name}: output_dir '{old_out}' → '{new_out}'")
+                updated.append(cfg_path)
+            else:
+                print(f"[✓] {cfg_path.name}: output_dir OK")
+        except Exception as e:
+            print(f"[!] {cfg_path.name}: {e}")
+
+    return updated
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Normalize/update model configs")
+    parser.add_argument("action", choices=["auto", "fix-output"],
+                        help="auto — create/update configs; fix-output — fix output_dir")
+    parser.add_argument("--folder", default=DEFAULT_MODELS_DIR,
+                        help="Models folder (for auto action)")
+    args = parser.parse_args()
+
+    if args.action == "auto":
+        result = auto_create_configs_for_folder(args.folder)
+        print(f"\nDone. {len(result)} config(s) created/updated.")
+    elif args.action == "fix-output":
+        result = fix_output_dirs()
+        print(f"\nDone. {len(result)} config(s) updated.")
 
