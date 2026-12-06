@@ -154,13 +154,18 @@ class Flux2Generator:
                 REPO, subfolder="transformer",
                 local_files_only=True,
             )
-            transformer = Flux2Transformer2DModel.from_config(config)
             
             # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
             info("Loading converted BF16 weights from checkpoint...")
             bf16_sd = safe_load_file(str(self._bf16_path))
-            transformer.load_state_dict(bf16_sd, strict=True)
-            info(f"Loaded {len(bf16_sd)} keys (strict=True)")
+            
+            # Сокращаем пик RAM: empty weights + assign (без float32-копии)
+            from accelerate import init_empty_weights
+            with init_empty_weights():
+                transformer = Flux2Transformer2DModel.from_config(config)
+            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
+            del bf16_sd
+            info(f"Loaded {len(transformer.state_dict())} keys (strict=True)")
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
             # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ
@@ -168,12 +173,6 @@ class Flux2Generator:
                 storage_dtype=torch.float8_e4m3fn,
                 compute_dtype=torch.bfloat16,
             )
-            
-            # Fix: AdaLayerNormContinuous.linear остаётся FP32 после layerwise_casting
-            # → приводим норм-Linear к BF16, чтобы matmul не падал с dtype mismatch
-            fixed = fix_fp8_normalization(transformer)
-            if fixed:
-                info(f"Fixed {fixed} norm Linear layer(s) → BF16")
             
             transformer = transformer.to(self._device_0)
             success("Transformer loaded on GPU 0 (FP8 storage / BF16 compute)")
