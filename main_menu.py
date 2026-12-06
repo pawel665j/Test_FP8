@@ -28,7 +28,7 @@ from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
-from config_defaults import CONFIGS_DIR, preset_for, variant, is_converted, DEFAULT_PROMPTS
+from config_defaults import CONFIGS_DIR, preset_for, variant, is_converted, DEFAULT_PROMPTS, SIZES, resolve, print_params
 from monitor import SystemMonitor
 from main_utils import (
     detect_cuda_backend, get_torch_packages, ensure_venv,
@@ -39,6 +39,7 @@ from colors import (
     separator, Colors, cpu_info, ram_info, vram_info,
 )
 import model_cache
+import session_store
 
 # ====== КОНСТАНТЫ ======
 HISTORY_FILE = Path(__file__).parent / ".model_history.json"
@@ -284,6 +285,24 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
     }
 
 
+def ask_line(prompt: str = "") -> str:
+    """Безопасный ввод строки: EOF/KeyboardInterrupt → пустая."""
+    try:
+        return input(prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        return ""
+
+
+def ask_int(prompt: str, lo: int, hi: int, tries: int = 3) -> int:
+    """Безопасный ввод целого в диапазоне [lo, hi]."""
+    for _ in range(tries):
+        s = ask_line(prompt)
+        if s.isdigit() and lo <= int(s) <= hi:
+            return int(s)
+        warning(f"Нужно число {lo}..{hi}")
+    return lo
+
+
 def ask_choice(prompt: str, allowed: set) -> str:
     """Спрашивает до валидного ответа. Пустой ввод НЕ запускает генерацию."""
     empty = 0
@@ -304,6 +323,53 @@ def ask_choice(prompt: str, allowed: set) -> str:
                 return "0"
         else:
             warning(f"Неверный ввод: {choice!r}. Нужно 0 или 1.")
+
+
+def edit_params(params: dict, src: dict):
+    """Редактирование параметров: p=прмпт, g=CFG, s=шаги, e=seed, n=негатив."""
+    from colors import info
+    while True:
+        print("\n  Редактирование:")
+        print("    p - prompt")
+        print("    n - negative prompt")
+        print(f"    g - CFG: {params['guidance_scale']}")
+        print(f"    s - steps: {params['num_steps']}")
+        print(f"    e - seed: {params['seed']}")
+        print(f"    i - num_images: {params['num_images']}")
+        print("    0 - готово")
+        c = ask_line("  > ").lower()
+        if c == "0":
+            break
+        elif c == "p":
+            params["prompt"] = ask_line("  prompt: ")
+            src["prompt"] = "session"
+        elif c == "n":
+            params["negative_prompt"] = ask_line("  negative prompt: ")
+            src["negative_prompt"] = "session"
+        elif c == "g":
+            try:
+                params["guidance_scale"] = float(ask_line("  CFG: "))
+                src["guidance_scale"] = "session"
+            except ValueError:
+                warning("Не число")
+        elif c == "s":
+            try:
+                params["num_steps"] = int(ask_line("  steps: "))
+                src["num_steps"] = "session"
+            except ValueError:
+                warning("Не число")
+        elif c == "e":
+            s = ask_line("  seed (None = random): ")
+            params["seed"] = int(s) if s else None
+            src["seed"] = "session"
+        elif c == "i":
+            try:
+                params["num_images"] = int(ask_line("  num_images: "))
+                src["num_images"] = "session"
+            except ValueError:
+                warning("Не число")
+        else:
+            warning("Неизвестная команда")
 
 
 # ====== ОБЩИЙ ЗАПУСК МОДЕЛИ ======
@@ -371,54 +437,59 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
         config_path = str(configs[0])
 
     # Подменяем пути ДО создания AppConfig, чтобы validate_config не упал
+    try:
+        raw = load_config(config_path)
+    except json.JSONDecodeError as e:
+        error(f"Битый JSON: {config_path}\n  строка {e.lineno}, колонка {e.colno}: {e.msg}")
+        info('Кавычки внутри промпта пиши как \\" или используй «типографские».')
+        return
+    raw["model"]["models_dir"] = str(model_path.parent)
+    raw["model"]["model_filename"] = model_path.name
+    Path(config_path).write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
     app_config = AppConfig(config_path)
-    app_config.raw_config["model"]["models_dir"] = str(model_path.parent)
-    app_config.raw_config["model"]["model_filename"] = model_path.name
-
-    # Авто-пресет через config_defaults (мягко — только если ключа нет)
-    pr = preset_for(detector_type, model_path.name)
-    gen = app_config.raw_config["generation"]
-    v = variant(detector_type, model_path.name)
-    for k in ("num_steps", "guidance_scale"):
-        if k not in gen:
-            gen[k] = pr[k]
-            info(f"Пресет {v}: {k} ← {pr[k]} (из конфига)")
-        elif gen[k] != pr[k]:
-            info(f"Пресет {v}: конфиг {gen[k]} → пресет {pr[k]}")
 
     # 3. Цикл генерации — generator из кэша (не unload между итерациями)
     # Определяем repo для ключа кэша
     is_base = "base" in model_path.name.lower()
     repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
 
+    # Резолв параметров: session > config > preset
+    cfg_gen = app_config.raw_config["generation"]
+    session = session_store.load(model_path.name)
+    params, src = resolve(detector_type, model_path.name, cfg_gen, session)
+    print_params(params, src)
+
     gen = model_cache.get(generator_class, app_config, model_path, repo)
 
-    gen_params = app_config.raw_config["generation"]
     while True:
         try:
-            gen.generate(
-                prompt=gen_params["prompt"],
-                negative_prompt=gen_params.get("negative_prompt", ""),
-                width=gen_params.get("width", 832 if model_type == "FLUX 2" else 1024),
-                height=gen_params.get("height", 1216 if model_type == "FLUX 2" else 1024),
-                num_steps=gen_params.get("num_steps", default_steps),
-                guidance_scale=gen_params.get("guidance_scale", default_cfg),
-                num_images=1,
-                seed=gen_params.get("seed"),
-                model_name=model_type
-            )
+            gen.generate(**params, model_name=model_type)
+            session_store.save(model_path.name, params)
         except Exception as e:
-            error(f"{model_type} generation error: {e}")
+            error(str(e))
             import traceback
             traceback.print_exc()
 
-        separator()
-        print("  1 - Повторить генерацию")
-        print("  0 - Вернуться в главное меню")
-        separator()
-        if ask_choice("  Ваш выбор: ", {"0", "1"}) == "0":
+        print("\n  Enter — повтор · e — параметры · r — размер · w — в конфиг · 0 — выход")
+        c = ask_line("  > ").lower()
+        if c == "0":
             success("Возврат в главное меню (generator остаётся в кэше).")
             break
+        elif c == "r":
+            for i, (name, w, h) in enumerate(SIZES):
+                print(f"    {i} - {name}")
+            i = ask_int("  Размер: ", 0, len(SIZES) - 1)
+            params["width"], params["height"] = SIZES[i][1], SIZES[i][2]
+            src["width"] = src["height"] = "session"
+        elif c == "e":
+            edit_params(params, src)
+        elif c == "w":
+            app_config.raw_config["generation"].update(params)
+            Path(config_path).write_text(
+                json.dumps(app_config.raw_config, indent=2, ensure_ascii=False), encoding="utf-8"
+            )
+            success("Записано в конфиг (кавычки экранированы автоматически)")
+        print_params(params, src)
 
 
 # ====== ЗАГЛУШКИ ======

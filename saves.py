@@ -55,9 +55,10 @@ class ImageSaver:
         sd_metadata = (
             f"{prompt}\n"
             f"Negative prompt: {negative_prompt}\n"
-            f"Steps: {num_steps}, Sampler: {sampler_name}, Schedule type: Karras, "
+            f"Steps: {num_steps}, Sampler: {sampler_name}, "
+            f"Schedule: flow-match (dynamic shift), "
             f"CFG scale: {guidance_scale}, Seed: {seed}, Size: {width}x{height}, "
-            f"Model: {model_name}, RNG: CPU"
+            f"Model: {model_name}"
         )
 
         # Сохранение (без изменений)

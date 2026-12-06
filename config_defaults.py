@@ -23,6 +23,16 @@ PRESETS = {
     "other":           dict(num_steps=28, guidance_scale=5.5, width=512,  height=768),
 }
 
+# Разрешения для выбора в сессии
+SIZES = [
+    ("верт 832x1216", 832, 1216),
+    ("верт 896x1344", 896, 1344),
+    ("квадр 1024x1024", 1024, 1024),
+    ("порт 1024x1408", 1024, 1408),
+    ("гор 1216x832", 1216, 832),
+    ("гор 1344x896", 1344, 896),
+]
+
 
 def is_converted(name: str) -> bool:
     n = name.lower()
@@ -31,12 +41,52 @@ def is_converted(name: str) -> bool:
 
 def variant(model_type: str, model_name: str) -> str:
     if model_type == "flux2":
+        # base = есть слово "base" в имени, distilled = нет
         return "flux2_base" if "base" in model_name.lower() else "flux2_distilled"
     return model_type if model_type in PRESETS else "other"
 
 
 def preset_for(model_type: str, model_name: str) -> dict:
     return dict(PRESETS[variant(model_type, model_name)])
+
+
+def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict) -> tuple:
+    """Резолв параметров: session > config > preset.
+
+    Returns:
+        (params: dict, source: dict) — значения и источник каждого ключа.
+    """
+    pr = preset_for(model_type, model_name)
+    params, source = {}, {}
+    for k in ("prompt", "negative_prompt", "width", "height",
+              "num_steps", "guidance_scale", "seed", "num_images"):
+        if k in session:
+            params[k], source[k] = session[k], "session"
+        elif k in ("prompt", "negative_prompt"):
+            v = cfg_gen.get(k)
+            if v:
+                params[k], source[k] = v, "config"
+            else:
+                params[k] = DEFAULT_PROMPTS.get(model_type, "") if k == "prompt" else ""
+                source[k] = "preset"
+        elif cfg_gen.get(k) is not None:  # 0.0 — валидное, не falsy
+            params[k], source[k] = cfg_gen[k], "config"
+        else:
+            params[k] = pr.get(k, 1 if k == "num_images" else None)
+            source[k] = "preset"
+    return params, source
+
+
+def print_params(p: dict, src: dict):
+    """Печать параметров с источниками — лечение вранья."""
+    from colors import section, info
+    section("ПАРАМЕТРЫ", "⚙")
+    info(f"prompt   [{src['prompt']}] {p['prompt'][:90]}")
+    info(f"size     [{src['width']}] {p['width']}x{p['height']}")
+    info(f"steps    [{src['num_steps']}] {p['num_steps']}")
+    info(f"CFG      [{src['guidance_scale']}] {p['guidance_scale']}")
+    info(f"seed     [{src['seed']}] {p['seed'] if p['seed'] is not None else 'random'}")
+    info(f"кадров   [{src['num_images']}] {p['num_images']}")
 
 
 def make_config(model_path, model_type: str) -> dict:
@@ -66,7 +116,7 @@ def make_config(model_path, model_type: str) -> dict:
             "use_dynamic_shifting": known,
             "_note": "informational only",
         },
-        "output": {"output_dir": f"S:/test/output/{model_type}" if known else "S:/test/output",
+        "output": {"output_dir": "S:/test/output",
                    "format": "PNG", "quality": 100},
         "performance": {
             "enable_xformers": False, "enable_vae_slicing": True,

@@ -114,9 +114,17 @@ class Flux2Generator:
             )
         
         model_size = self.model_path.stat().st_size / 1024**3
+        # Определяем dtype из probe
+        from model_detector import probe_file
+        try:
+            probe = probe_file(self.model_path, detect=False)
+            quant = probe.get("quantization", "")
+            dt_label = quant if quant else "BF16"
+        except Exception:
+            dt_label = "BF16"
         section("MODEL LOADING", "📦")
         info(f"Model: {self._model_filename}")
-        info(f"Size: {model_size:.1f} GB (FP8)")
+        info(f"Size: {model_size:.1f} GB ({dt_label})")
         info(f"Path: {self.model_path}")
         
         # Проверяем наличие конвертированного BF16 файла в _converted/ поддиректории
@@ -296,7 +304,7 @@ class Flux2Generator:
             self._pipe = self._build_pipeline()
             self._loaded = True
             self._parked = False
-        elif self._parked:
+        elif getattr(self, "_parked", False):
             self._pipe.transformer.to(self._device_0)
             self._pipe.vae.to(self._device_0)
             self._parked = False
@@ -369,7 +377,7 @@ class Flux2Generator:
                 # Pipeline сам вызывает encode_prompt → берёт скрытые состояния слоёв 9/18/27
                 # negative_prompt_embeds работает только при guidance_scale > 1 и is_distilled=False (base)
                 neg_embeds = None
-                if negative_prompt and guidance_scale > 1 and self._is_base:
+                if negative_prompt and guidance_scale > 1 and not self._is_base:
                     neg_embeds, _ = pipe.encode_prompt(
                         prompt=negative_prompt, device=torch.device(self._device_0)
                     )
@@ -387,7 +395,7 @@ class Flux2Generator:
             
             end_time.record()
             torch.cuda.synchronize()
-            elapsed = end_time.elapsed_time(start_time) / 1000.0
+            elapsed = start_time.elapsed_time(end_time) / 1000.0
             
             # VRAM
             for gi in range(torch.cuda.device_count()):
@@ -408,7 +416,7 @@ class Flux2Generator:
                 seed=current_seed,
                 width=width,
                 height=height,
-                sampler_name="FlowMatchEulerDiscrete",
+                sampler_name="euler (flow-match)",
                 is_sdxl=False
             )
             

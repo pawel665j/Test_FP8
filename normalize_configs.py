@@ -146,6 +146,44 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
     return created_configs
 
 
+def fix_scheduler() -> list[Path]:
+    """Исправляет scheduler в конфигах FLUX2/KREA2: DPMSolver → FlowMatchEulerDiscrete.
+
+    Для FLUX2 и KREA2 используется FlowMatchEulerDiscreteScheduler с dynamic shifting.
+    DPMSolverMultistepScheduler — унаследованный из SD-эпохи, несовместим с FLUX.2.
+    """
+    from config_defaults import is_converted
+    updated: list[Path] = []
+    for cfg_path in CONFIGS_DIR.glob("*.json"):
+        if "_presets" in cfg_path.name or is_converted(cfg_path.stem):
+            continue
+        try:
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                cfg = json.load(f)
+
+            sched = cfg.get("scheduler", {})
+            old_type = sched.get("type", "")
+            model_type = _detect_model_type(cfg.get("model", {}).get("model_filename", ""))
+
+            if model_type in ("flux2", "krea2") and old_type == "DPMSolverMultistepScheduler":
+                cfg.setdefault("scheduler", {})["type"] = "FlowMatchEulerDiscreteScheduler"
+                cfg["scheduler"]["algorithm_type"] = None  # убрать — FlowMatchEuler не нужен
+                cfg["scheduler"]["use_karras_sigmas"] = False
+                cfg["scheduler"]["use_dynamic_shifting"] = True
+                cfg["scheduler"].pop("solver_order", None)
+                cfg["scheduler"].pop("clip_skip", None)
+                with open(cfg_path, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, indent=2, ensure_ascii=False)
+                print(f"[~] {cfg_path.name}: DPMSolverMultistepScheduler → FlowMatchEulerDiscreteScheduler")
+                updated.append(cfg_path)
+            else:
+                print(f"[✓] {cfg_path.name}: scheduler OK")
+        except Exception as e:
+            print(f"[!] {cfg_path.name}: {e}")
+
+    return updated
+
+
 def fix_output_dirs() -> list[Path]:
     """Обновляет output_dir во всех конфигах: убирает суффикс типа модели.
     
@@ -184,8 +222,8 @@ if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Normalize/update model configs")
-    parser.add_argument("action", choices=["auto", "fix-output"],
-                        help="auto — create/update configs; fix-output — fix output_dir")
+    parser.add_argument("action", choices=["auto", "fix-output", "fix-scheduler"],
+                        help="auto — create/update configs; fix-output — fix output_dir; fix-scheduler — DPMSolver → FlowMatchEulerDiscreteScheduler")
     parser.add_argument("--folder", default=DEFAULT_MODELS_DIR,
                         help="Models folder (for auto action)")
     args = parser.parse_args()
@@ -195,5 +233,8 @@ if __name__ == "__main__":
         print(f"\nDone. {len(result)} config(s) created/updated.")
     elif args.action == "fix-output":
         result = fix_output_dirs()
+        print(f"\nDone. {len(result)} config(s) updated.")
+    elif args.action == "fix-scheduler":
+        result = fix_scheduler()
         print(f"\nDone. {len(result)} config(s) updated.")
 
