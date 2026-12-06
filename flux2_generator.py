@@ -193,6 +193,11 @@ class Flux2Generator:
                 vae=vae,
                 local_files_only=True,
             )
+            
+            # 🔥 КРИТИЧЕСКИЙ ФИКС: заставляем пайплайн считать cuda:0 (transformer) 
+            # главным устройством для создания latents/timesteps, а не cuda:1 (text_encoder)
+            self._pipe.model_cpu_offload_seq = "transformer->vae->text_encoder"
+            
             # pipe.to() НЕ вызывать — компоненты уже разнесены вручную
             
             self._loaded = True
@@ -219,18 +224,17 @@ class Flux2Generator:
         
         pipe = self._load_pipeline()
         
-        # ===== ИСПРАВЛЕНИЕ: ручное кодирование без pooled_embeds =====
-        # Flux2KleinPipeline.__call__ НЕ принимает pooled_prompt_embeds
+        # 🔥 РУЧНОЕ КОДИРОВАНИЕ: гарантируем, что embeds окажутся на cuda:0
         info("Encoding prompts on GPU 1 (Text Encoder)...")
         
-        # 1. Кодируем позитивный промпт на устройстве TE (cuda:1)
+        # 1. Позитивный промпт
         prompt_embeds, _ = pipe.encode_prompt(
             prompt=prompt,
-            device=pipe.text_encoder.device,
+            device=pipe.text_encoder.device, # Явно на cuda:1
         )
-        # 2. Переносим результат на GPU 0, где работает Transformer
-        prompt_embeds = prompt_embeds.to(self._device_0)
+        prompt_embeds = prompt_embeds.to(self._device_0) # Переносим на cuda:0
         
+        # 2. Негативный промпт
         neg_embeds = None
         if negative_prompt:
             neg_embeds, _ = pipe.encode_prompt(
@@ -240,7 +244,6 @@ class Flux2Generator:
             neg_embeds = neg_embeds.to(self._device_0)
             
         success("Prompts encoded and moved to GPU 0 (Transformer)")
-        # ============================================================
         
         from saves import ImageSaver
         
@@ -272,11 +275,11 @@ class Flux2Generator:
                     if current_seed is not None else None
                 )
                 
-                # ===== ИСПРАВЛЕНИЕ: вызов без pooled_prompt_embeds =====
+                # 🔥 ВЫЗОВ PIPE: prompt=None, чтобы не перезаписывать наши embeds
                 result = pipe(
-                    prompt=None,  # <-- Обязательно None, чтобы не перезаписывать embeds
-                    prompt_embeds=prompt_embeds,
-                    negative_prompt_embeds=neg_embeds,
+                    prompt=None,                      # <-- ВАЖНО
+                    prompt_embeds=prompt_embeds,      # <-- уже на cuda:0
+                    negative_prompt_embeds=neg_embeds,# <-- уже на cuda:0
                     width=width,
                     height=height,
                     num_inference_steps=num_steps,
@@ -284,7 +287,6 @@ class Flux2Generator:
                     generator=gen,
                     output_type="pil",
                 )
-                # ========================================================
             
             end_time.record()
             torch.cuda.synchronize()

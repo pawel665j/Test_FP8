@@ -1,4 +1,5 @@
 {
+  "_comment": "FLUX.2 Klein (Qwen3-8B TE) — универсальный шаблон",
   "devices": {
     "generation": "cuda:0",
     "upscale": "cuda:0"
