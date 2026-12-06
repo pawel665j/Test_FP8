@@ -4,14 +4,11 @@ GPU 0: Krea2Transformer2DModel (FP8 storage / BF16 compute) + Qwen-Image VAE
 GPU 1: Qwen3-VL-4B text encoder (BF16)
 Turbo: 8 steps, CFG 0.0, mu=1.15.  Raw/Base: 28 steps, CFG 4.5.
 """
-import os
 import gc
 import random
 import torch
 from pathlib import Path
 
-os.environ["HF_HUB_OFFLINE"] = "1"
-os.environ["TRANSFORMERS_OFFLINE"] = "1"
 torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error
@@ -38,9 +35,28 @@ class KreaGenerator:
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
 
-        n = self._model_filename.lower()
-        self._is_turbo = not ("raw" in n or "base" in n)   # turbo по умолчанию
-        self._repo = self.REPO_TURBO if self._is_turbo else self.REPO_RAW
+        # Определяем variant по метаданным чекпоинта, а не по имени
+        self._is_turbo = True  # fallback
+        self._repo = self.REPO_TURBO
+        try:
+            from safetensors import safe_open
+            with safe_open(str(self.model_path), framework="pt") as f:
+                md = f.metadata() or {}
+            flag = md.get("krea2_is_distilled") or md.get("is_distilled")
+            if flag is not None:
+                self._is_turbo = str(flag).lower() != "false"
+                self._repo = self.REPO_TURBO if self._is_turbo else self.REPO_RAW
+                info(f"is_distilled={self._is_turbo} (источник: metadata)")
+            else:
+                n = self._model_filename.lower()
+                self._is_turbo = not ("raw" in n or "base" in n)
+                self._repo = self.REPO_TURBO if self._is_turbo else self.REPO_RAW
+                info(f"is_distilled={self._is_turbo} (источник: имя файла)")
+        except Exception:
+            n = self._model_filename.lower()
+            self._is_turbo = not ("raw" in n or "base" in n)
+            self._repo = self.REPO_TURBO if self._is_turbo else self.REPO_RAW
+            info(f"is_distilled={self._is_turbo} (источник: имя файла, fallback)")
 
     def _init_blackwell(self, gpu_id: int):
         self._blackwell = BlackwellOptimizer(f"cuda:{gpu_id}")
@@ -78,8 +94,8 @@ class KreaGenerator:
             str(self.model_path), torch_dtype=torch.bfloat16)
         transformer.enable_layerwise_casting(
             storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16,
-            skip_modules_pattern=("norm", "mod", "txtfusion", "first", "last",
-                                  "tmlp", "txtmlp", "tproj", "img_in", "txt_in"))
+            skip_modules_pattern=("norm", "scale_shift", "text_fusion", "img_in", "txt_in",
+                                  "time_embed", "time_mod_proj", "final_layer"))
         transformer = transformer.to(self._device_0)
         success("Transformer on GPU 0 (FP8 storage / BF16 compute)")
 

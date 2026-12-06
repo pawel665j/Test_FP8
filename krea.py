@@ -378,10 +378,10 @@ class SingleStreamDiT(nn.Module):
         if ref_grids:
             positions = list(ref_positions) or [krea2_edit.DEFAULT_POSITION] * len(ref_grids)
             refids = krea2_edit.ref_position_ids(bs, list(ref_grids), (h_, w_), positions, centred=centred, device=device)
-            imgids = imgids(bs, 0, h_, w_, device)
-            pos = torch.cat((txtpos, *refids, imgids), dim=1)
+            img_ids = imgids(bs, 0, h_, w_, device)
+            pos = torch.cat((txtpos, *refids, img_ids), dim=1)
         else:
-            imgpos = _imgids(bs, 0, h_, w_, device)
+            imgpos = imgids(bs, 0, h_, w_, device)
             pos = torch.cat((txtpos, imgpos), dim=1)
         freqs = self.pe_embedder(pos)
 
