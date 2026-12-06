@@ -23,8 +23,8 @@ torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error, timing, vram_info, file_saved, separator, Colors
 from blackwell_optimizer import BlackwellOptimizer
-from fp8_cast_fixer import fix_fp8_normalization
 from convert_fp8_checkpoint import convert_checkpoint
+from safetensors.torch import load_file as safe_load_file, save_file
 
 
 class Flux2Generator:
@@ -49,6 +49,9 @@ class Flux2Generator:
         
         # REPO = источник конфигов, TE, VAE, tokenizers (BF16, gated — нужен HF-токен)
         self._repo = "black-forest-labs/FLUX.2-klein-9B"
+        
+        # Путь к конвертированному BF16 чекпоинту (если есть)
+        self._bf16_path = None
     
     def _init_blackwell(self, gpu_id: int):
         """Инициализирует Blackwell оптимизатор."""
@@ -108,6 +111,21 @@ class Flux2Generator:
         info(f"Size: {model_size:.1f} GB (FP8)")
         info(f"Path: {self.model_path}")
         
+        # Проверяем наличие конвертированного BF16 файла
+        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16.safetensors')
+        self._bf16_path = self.model_path.parent / bf16_filename
+        
+        if not self._bf16_path.exists():
+            info(f"Converting FP8 → BF16 (first time, ~3 min)...")
+            bf16_sd = convert_checkpoint(str(self.model_path))
+            from safetensors.torch import save_file
+            save_file(bf16_sd, str(self._bf16_path))
+            size_mb = sum(t.numel() * t.element_size() for t in bf16_sd.values()) / 1e6
+            info(f"Saved BF16 → {self._bf16_path} ({size_mb:.0f} MB)")
+            del bf16_sd
+        
+        info(f"Using BF16 checkpoint: {self._bf16_path.name}")
+        
         # ===== ЗАГРУЗКА FLUX.2 KLEIN (2x GPU 16GB) =====
         try:
             from diffusers import (
@@ -138,18 +156,11 @@ class Flux2Generator:
             )
             transformer = Flux2Transformer2DModel.from_config(config)
             
-            # Заменяем веса: FP8 checkpoint → BF16 state_dict с маппингом ключей
-            info("Loading FP8 weights from checkpoint...")
-            bf16_sd = convert_checkpoint(str(self.model_path))
-            info(f"Converted {len(bf16_sd)} keys → diffusers format")
-            
-            # Проверка совпадения с HF-репо
-            hf_state = transformer.state_dict()
-            matched = len(set(hf_state.keys()) & set(bf16_sd.keys()))
-            info(f"Matched: {matched} / {len(hf_state)} keys")
-            
-            transformer.load_state_dict(bf16_sd, strict=False)
-            del bf16_sd
+            # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
+            info("Loading converted BF16 weights from checkpoint...")
+            bf16_sd = safe_load_file(str(self._bf16_path))
+            transformer.load_state_dict(bf16_sd, strict=True)
+            info(f"Loaded {len(bf16_sd)} keys (strict=True)")
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
             # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ

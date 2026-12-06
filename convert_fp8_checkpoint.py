@@ -146,12 +146,13 @@ def convert_checkpoint(
             )
 
         # --- img_attn.norm → attn.norm_q, attn.norm_added_q, attn.norm_added_k ---
+        # query_norm.scale [128] → norm_q.weight [128] + norm_added_q.weight [128]
+        # (копируем целиком, не режем — в HF это два отдельных тензора)
         qn_key = f"{prefix}.img_attn.norm.query_norm.scale"
         if qn_key in sd:
             qn = sd[qn_key]
-            half = qn.shape[0] // 2
-            result[f"{diff_prefix}.attn.norm_q.weight"] = qn[:half]
-            result[f"{diff_prefix}.attn.norm_added_q.weight"] = qn[half:]
+            result[f"{diff_prefix}.attn.norm_q.weight"] = qn
+            result[f"{diff_prefix}.attn.norm_added_q.weight"] = qn
 
         kn_key = f"{prefix}.img_attn.norm.key_norm.scale"
         if kn_key in sd:
@@ -199,10 +200,7 @@ def convert_checkpoint(
         # --- txt_attn.norm → attn.norm_q, attn.norm_k ---
         txt_qn_key = f"{prefix}.txt_attn.norm.query_norm.scale"
         if txt_qn_key in sd:
-            qn = sd[txt_qn_key]
-            half = qn.shape[0] // 2
-            result[f"{diff_prefix}.attn.norm_q.weight"] = qn[:half]
-            result[f"{diff_prefix}.attn.norm_k.weight"] = qn[half:]
+            result[f"{diff_prefix}.attn.norm_q.weight"] = sd[txt_qn_key]
 
         txt_kn_key = f"{prefix}.txt_attn.norm.key_norm.scale"
         if txt_kn_key in sd:
@@ -254,10 +252,11 @@ def convert_checkpoint(
         # --- norm → norm_q, norm_k ---
         qn_key = f"{prefix}.norm.query_norm.scale"
         if qn_key in sd:
-            qn = sd[qn_key]
-            half = qn.shape[0] // 2
-            result[f"{diff_prefix}.attn.norm_q.weight"] = qn[:half]
-            result[f"{diff_prefix}.attn.norm_k.weight"] = qn[half:]
+            result[f"{diff_prefix}.attn.norm_q.weight"] = sd[qn_key]
+
+        kn_key = f"{prefix}.norm.key_norm.scale"
+        if kn_key in sd:
+            result[f"{diff_prefix}.attn.norm_k.weight"] = sd[kn_key]
 
     # ===== GLOBAL LAYERS =====
     # Input projections
