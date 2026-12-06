@@ -43,7 +43,7 @@ class Flux2Generator:
         self._blackwell = None
         
         # Пути к моделям — без Forge
-        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/flux2"))
+        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
         self.model_path = self._models_dir / self._model_filename
         
@@ -114,8 +114,8 @@ class Flux2Generator:
         info(f"Size: {model_size:.1f} GB (FP8)")
         info(f"Path: {self.model_path}")
         
-        # Проверяем наличие конвертированного BF16 файла
-        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16.safetensors')
+        # Проверяем наличие конвертированного BF16 файла (v2 — новый суффикс)
+        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors')
         self._bf16_path = self.model_path.parent / bf16_filename
         
         if not self._bf16_path.exists():
@@ -152,11 +152,20 @@ class Flux2Generator:
             # (конвертер пытается torch.chunk от 0-d тензора).
             # from_pretrained с subfolder ищет веса в корне репо — не находит.
             # Фикс: грузим конфиг из HF-репо, создаём модель, подменяем веса.
+            # Фолбэк: base и distilled имеют идентичную архитектуру, конфиг от distilled подойдёт.
             info("Loading transformer config from HF repo...")
-            config = Flux2Transformer2DModel.load_config(
-                REPO, subfolder="transformer",
-                local_files_only=True,
-            )
+            try:
+                config = Flux2Transformer2DModel.load_config(
+                    REPO, subfolder="transformer",
+                    local_files_only=True,
+                )
+            except Exception:
+                warning(f"{REPO} не в кэше → фолбэк на FLUX.2-klein-9B")
+                REPO = "black-forest-labs/FLUX.2-klein-9B"
+                config = Flux2Transformer2DModel.load_config(
+                    REPO, subfolder="transformer",
+                    local_files_only=True,
+                )
             
             # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
             info("Loading converted BF16 weights from checkpoint...")
@@ -237,6 +246,13 @@ class Flux2Generator:
             self._pipe.register_to_config(is_distilled=not self._is_base)
             info(f"is_distilled={not self._is_base} (base={'base' in self._model_filename.lower()})")
             
+            # Нормализуем шедулер: rectified flow требует FlowMatchEuler с dynamic shifting
+            from diffusers import FlowMatchEulerDiscreteScheduler
+            self._pipe.scheduler = FlowMatchEulerDiscreteScheduler.from_config(
+                self._pipe.scheduler.config, use_dynamic_shifting=True, use_karras_sigmas=False
+            )
+            info("Scheduler normalized: FlowMatchEulerDiscrete with dynamic shifting")
+            
             # 🔥 ЖЁСТКИЙ ФИКС: переопределяем _execution_device, чтобы пайплайн
             # ВСЕГДА считал главным устройством cuda:0 (transformer), а не cuda:1 (TE)
             class Flux2KleinPipeline2GPU(Flux2KleinPipeline):
@@ -308,10 +324,16 @@ class Flux2Generator:
                 )
                 
                 # Pipeline сам вызывает encode_prompt → берёт скрытые состояния слоёв 9/18/27
-                # negative_prompt_embeds работает только при guidance_scale > 1 и is_distilled=False
+                # negative_prompt_embeds работает только при guidance_scale > 1 и is_distilled=False (base)
+                neg_embeds = None
+                if negative_prompt and guidance_scale > 1 and self._is_base:
+                    neg_embeds, _ = pipe.encode_prompt(
+                        prompt=negative_prompt, device=torch.device(self._device_0)
+                    )
+                
                 result = pipe(
                     prompt=prompt,
-                    negative_prompt=negative_prompt if negative_prompt and guidance_scale > 1 and not self._is_base else None,
+                    negative_prompt_embeds=neg_embeds,
                     width=width,
                     height=height,
                     num_inference_steps=num_steps,

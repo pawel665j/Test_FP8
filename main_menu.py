@@ -149,6 +149,10 @@ def scan_models_for_menu(folder: str, verbose: bool = True) -> list:
     skipped = 0
     errors = 0
     for st in safetensors:
+        # Пропускаем кэш конвертера (не настоящая модель)
+        if "_bf16" in st.name:
+            skipped += 1
+            continue
         try:
             entry = probe_file(st, detect=True)
             mt = entry.get("model_type", "")
@@ -283,6 +287,28 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
         }
 
 
+def ask_choice(prompt: str, allowed: set) -> str:
+    """Спрашивает до валидного ответа. Пустой ввод НЕ запускает генерацию."""
+    empty = 0
+    while True:
+        try:
+            raw = input(prompt)
+        except (EOFError, KeyboardInterrupt):
+            warning("stdin закрыт/прервано → возврат в меню")
+            return "0"
+        choice = raw.strip()
+        if choice in allowed:
+            return choice
+        if choice == "":
+            empty += 1
+            print(f"  [DEBUG] пустой ввод #{empty}, closed={sys.stdin.closed}")
+            if empty >= 3:
+                error("stdin не отвечает → возврат в меню без повтора")
+                return "0"
+        else:
+            warning(f"Неверный ввод: {choice!r}. Нужно 0 или 1.")
+
+
 # ====== ОБЩИЙ ЗАПУСК МОДЕЛИ ======
 def run_model_single(model_type: str, detector_type: str, generator_class, default_steps: int, default_cfg: float):
     """Общий паттерн запуска FLUX2 или KREA2.
@@ -348,47 +374,49 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     app_config.raw_config["model"]["models_dir"] = str(model_path.parent)
     app_config.raw_config["model"]["model_filename"] = model_path.name
 
-    # 3. Цикл генерации
-    generation_count = 0
-    while True:
-        generation_count += 1
-        if generation_count > 1:
-            info(f"ПОВТОР #{generation_count-1} — Запуск {model_type} с теми же параметрами...")
-
-        try:
-            generator = generator_class(app_config)
-            gen_params = app_config.raw_config["generation"]
-            generator.generate(
-                prompt=gen_params["prompt"],
-                negative_prompt=gen_params.get("negative_prompt", ""),
-                width=gen_params.get("width", 832 if model_type == "FLUX 2" else 1024),
-                height=gen_params.get("height", 1216 if model_type == "FLUX 2" else 1024),
-                num_steps=gen_params.get("num_steps", default_steps),
-                guidance_scale=gen_params.get("guidance_scale", default_cfg),
-                num_images=1,
-                seed=gen_params.get("seed"),
-                model_name=model_type
-            )
-        except Exception as e:
-            error(f"{model_type} generation error: {e}")
-            import traceback
-            traceback.print_exc()
-        finally:
-            if 'generator' in locals():
-                generator.unload()
-
-        separator()
-        print(f"  1 - Повторить генерацию {model_type}")
-        print(f"  0 - Вернуться в главное меню")
-        separator()
-        choice = input("  Ваш выбор: ").strip()
-        if choice == "0":
-            success("Возврат в главное меню.")
-            break
-        elif choice == "1":
-            continue
+    # Авто-пресет: base → 32/4.0, distilled → 8/1.0
+    is_base_model = "base" in model_path.name.lower()
+    if model_type == "FLUX 2":
+        if is_base_model:
+            app_config.raw_config["generation"]["num_steps"] = 32
+            app_config.raw_config["generation"]["guidance_scale"] = 4.0
+            info("Пресет: base 32/4.0")
         else:
-            warning("Неверный ввод. Повторяем.")
+            app_config.raw_config["generation"]["num_steps"] = 8
+            app_config.raw_config["generation"]["guidance_scale"] = 1.0
+            info("Пресет: distilled 8/1.0")
+
+    # 3. Цикл генерации — generator создаётся ОДИН РАЗ, unload в конце
+    generator = generator_class(app_config)
+    try:
+        while True:
+            gen_params = app_config.raw_config["generation"]
+            try:
+                generator.generate(
+                    prompt=gen_params["prompt"],
+                    negative_prompt=gen_params.get("negative_prompt", ""),
+                    width=gen_params.get("width", 832 if model_type == "FLUX 2" else 1024),
+                    height=gen_params.get("height", 1216 if model_type == "FLUX 2" else 1024),
+                    num_steps=gen_params.get("num_steps", default_steps),
+                    guidance_scale=gen_params.get("guidance_scale", default_cfg),
+                    num_images=1,
+                    seed=gen_params.get("seed"),
+                    model_name=model_type
+                )
+            except Exception as e:
+                error(f"{model_type} generation error: {e}")
+                import traceback
+                traceback.print_exc()
+
+            separator()
+            print("  1 - Повторить генерацию")
+            print("  0 - Вернуться в главное меню")
+            separator()
+            if ask_choice("  Ваш выбор: ", {"0", "1"}) == "0":
+                success("Возврат в главное меню.")
+                break
+    finally:
+        generator.unload()
 
 
 # ====== ЗАГЛУШКИ ======

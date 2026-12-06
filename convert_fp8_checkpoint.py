@@ -114,9 +114,20 @@ def convert_checkpoint(
     sd = safe_load_file(str(fp8_path))
     logger.info("Loaded %d tensors", len(sd))
 
-    # Определяем количество блоков
-    NUM_DOUBLE_BLOCKS = sum(1 for k in sd.keys() if k.startswith("double_blocks.")) // 12
-    NUM_SINGLE_BLOCKS = sum(1 for k in sd.keys() if k.startswith("single_blocks.")) // 8
+    # Определяем количество блоков динамически (не по //12 и //8)
+    double_block_nums = set()
+    single_block_nums = set()
+    for k in sd.keys():
+        if k.startswith("double_blocks."):
+            parts = k.split(".")
+            if len(parts) >= 2 and parts[1].isdigit():
+                double_block_nums.add(int(parts[1]))
+        elif k.startswith("single_blocks."):
+            parts = k.split(".")
+            if len(parts) >= 2 and parts[1].isdigit():
+                single_block_nums.add(int(parts[1]))
+    NUM_DOUBLE_BLOCKS = max(double_block_nums) + 1 if double_block_nums else 0
+    NUM_SINGLE_BLOCKS = max(single_block_nums) + 1 if single_block_nums else 0
     NUM_HEADS = 32
     HEAD_DIM = 128
 
@@ -175,18 +186,18 @@ def convert_checkpoint(
         # --- img_mlp → ff.linear_in, ff.linear_out ---
         mlp0_key = f"{prefix}.img_mlp.0.weight"
         if mlp0_key in sd:
-            result[f"{diff_prefix}.ff.linear_in.weight"] = _dequant(
+            result[f"{diff_prefix}.ff.linear_in.weight"] = _dequant_if_scaled(
                 sd[mlp0_key],
-                sd[f"{prefix}.img_mlp.0.input_scale"],
-                sd[f"{prefix}.img_mlp.0.weight_scale"],
+                sd.get(f"{prefix}.img_mlp.0.input_scale"),
+                sd.get(f"{prefix}.img_mlp.0.weight_scale"),
             )
 
         mlp2_key = f"{prefix}.img_mlp.2.weight"
         if mlp2_key in sd:
-            result[f"{diff_prefix}.ff.linear_out.weight"] = _dequant(
+            result[f"{diff_prefix}.ff.linear_out.weight"] = _dequant_if_scaled(
                 sd[mlp2_key],
-                sd[f"{prefix}.img_mlp.2.input_scale"],
-                sd[f"{prefix}.img_mlp.2.weight_scale"],
+                sd.get(f"{prefix}.img_mlp.2.input_scale"),
+                sd.get(f"{prefix}.img_mlp.2.weight_scale"),
             )
 
         # --- txt_attn.qkv → attn.add_q_proj, add_k_proj, add_v_proj ---
@@ -216,18 +227,18 @@ def convert_checkpoint(
         # --- txt_mlp → ff_context.linear_in, ff_context.linear_out ---
         txt_mlp0_key = f"{prefix}.txt_mlp.0.weight"
         if txt_mlp0_key in sd:
-            result[f"{diff_prefix}.ff_context.linear_in.weight"] = _dequant(
+            result[f"{diff_prefix}.ff_context.linear_in.weight"] = _dequant_if_scaled(
                 sd[txt_mlp0_key],
-                sd[f"{prefix}.txt_mlp.0.input_scale"],
-                sd[f"{prefix}.txt_mlp.0.weight_scale"],
+                sd.get(f"{prefix}.txt_mlp.0.input_scale"),
+                sd.get(f"{prefix}.txt_mlp.0.weight_scale"),
             )
 
         txt_mlp2_key = f"{prefix}.txt_mlp.2.weight"
         if txt_mlp2_key in sd:
-            result[f"{diff_prefix}.ff_context.linear_out.weight"] = _dequant(
+            result[f"{diff_prefix}.ff_context.linear_out.weight"] = _dequant_if_scaled(
                 sd[txt_mlp2_key],
-                sd[f"{prefix}.txt_mlp.2.input_scale"],
-                sd[f"{prefix}.txt_mlp.2.weight_scale"],
+                sd.get(f"{prefix}.txt_mlp.2.input_scale"),
+                sd.get(f"{prefix}.txt_mlp.2.weight_scale"),
             )
 
     # ===== SINGLE BLOCKS =====
@@ -238,22 +249,19 @@ def convert_checkpoint(
         # --- linear1 → attn.to_qkv_mlp_proj (Q + KV concatenated) ---
         l1_key = f"{prefix}.linear1.weight"
         if l1_key in sd:
-            # linear1 = Q (first half), linear2 = KV (second half)
-            # Но нужно проверить: возможно linear1 = QKV, linear2 = MLP
-            # По ключам: linear1/linear2 с scales → скорее всего Q и KV
-            result[f"{diff_prefix}.attn.to_qkv_mlp_proj.weight"] = _dequant(
+            result[f"{diff_prefix}.attn.to_qkv_mlp_proj.weight"] = _dequant_if_scaled(
                 sd[l1_key],
-                sd[f"{prefix}.linear1.input_scale"],
-                sd[f"{prefix}.linear1.weight_scale"],
+                sd.get(f"{prefix}.linear1.input_scale"),
+                sd.get(f"{prefix}.linear1.weight_scale"),
             )
 
         # --- linear2 → attn.to_out (без .0 для single_blocks) ---
         l2_key = f"{prefix}.linear2.weight"
         if l2_key in sd:
-            result[f"{diff_prefix}.attn.to_out.weight"] = _dequant(
+            result[f"{diff_prefix}.attn.to_out.weight"] = _dequant_if_scaled(
                 sd[l2_key],
-                sd[f"{prefix}.linear2.input_scale"],
-                sd[f"{prefix}.linear2.weight_scale"],
+                sd.get(f"{prefix}.linear2.input_scale"),
+                sd.get(f"{prefix}.linear2.weight_scale"),
             )
 
         # --- norm → norm_q, norm_k ---

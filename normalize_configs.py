@@ -12,7 +12,7 @@ PROJECT_ROOT = Path(__file__).parent.resolve()
 CONFIGS_DIR = PROJECT_ROOT / "configs"
 BASE_CONFIGS_DIR = CONFIGS_DIR / "base"
 
-DEFAULT_MODELS_DIR = os.environ.get("SD_MODELS_DIR", "S:/SD_paint/sd-webui-forge-classic-neo/models/Stable-diffusion")
+DEFAULT_MODELS_DIR = os.environ.get("SD_MODELS_DIR", "S:/test/models/checkpoints")
 
 TEMPLATE = {
     "model": {

@@ -25,9 +25,9 @@ class FluxGenerator:
         self.cfg = app_config.raw_config
         
         # Модель
-        self.model_path = Path("S:/test/models/flux/flux1-dev-fp8.safetensors")
+        self.model_path = Path("S:/test/models/checkpoints/flux1-dev-fp8.safetensors")
         if not self.model_path.exists():
-            self.model_path = Path("models/flux/flux1-dev-fp8.safetensors")
+            self.model_path = Path("models/checkpoints/flux1-dev-fp8.safetensors")
         
         # VAE — обычный SD-style (без конфига!)
         self.vae_path = Path("S:/test/models/vae/ae.safetensors")

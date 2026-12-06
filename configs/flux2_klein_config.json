@@ -12,14 +12,18 @@
     "add_watermark": false
   },
   "generation": {
-    "prompt": "professional portrait photo, detailed skin texture, 8k uhd, cinematic lighting",
+    "prompt": "A head-and-shoulders portrait of a young woman, soft window light from the left,neutral grey background, shot on 85mm lens, natural skin, sharp focus on the eyes.",
     "negative_prompt": "",
-    "width": 1024,
-    "height": 1024,
-    "num_steps": 8,
-    "guidance_scale": 1.0,
+    "width": 832,
+    "height": 1152,
+    "num_steps": 32,
+    "guidance_scale": 4.0,
     "num_images": 1,
     "seed": null
+  },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_karras_sigmas": false
   },
   "output": {
     "output_dir": "S:/test/output/flux2",

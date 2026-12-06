@@ -2,7 +2,7 @@
   "_comment": "FLUX.2 Klein BASE-9B (BF16 cached) — НЕ выбирать в меню, это кэш конвертера",
   "model": {
     "models_dir": "S:/test/models/flux2",
-    "model_filename": "flux-2-klein-base-9b-fp8_bf16.safetensors",
+    "model_filename": "flux-2-klein-base-9b-fp8_bf16_v2.safetensors",
     "torch_dtype": "float16",
     "use_safetensors": true,
     "add_watermark": false
@@ -16,6 +16,10 @@
     "guidance_scale": 4.0,
     "num_images": 1,
     "seed": null
+  },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_karras_sigmas": false
   },
   "output": {
     "output_dir": "S:/test/output/flux2",

@@ -17,6 +17,10 @@
     "num_images": 1,
     "seed": null
   },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_karras_sigmas": false
+  },
   "output": {
     "output_dir": "S:/test/output/flux2",
     "format": "PNG",

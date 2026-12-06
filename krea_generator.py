@@ -60,7 +60,7 @@ class KreaGenerator:
         self._blackwell = None
         
         # Пути к моделям — без Forge
-        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/krea"))
+        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
         
