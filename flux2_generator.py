@@ -41,6 +41,7 @@ class Flux2Generator:
         self._device_0 = "cuda:0"
         self._device_1 = "cuda:1"
         self._blackwell = None
+        self._parked = False
         
         # Пути к моделям — без Forge
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
@@ -75,10 +76,13 @@ class Flux2Generator:
             reserved = torch.cuda.memory_reserved(i) / 1024**3
             info(f"GPU{i}: {allocated:.1f}/{total:.1f} GB allocated, {reserved:.1f} GB reserved")
     
-    def _load_pipeline(self):
-        """Load FLUX.2 Klein pipeline with 2x GPU placement."""
-        if self._loaded:
-            return self._pipe
+    def _build_pipeline(self):
+        """Build FLUX.2 Klein pipeline with 2x GPU placement.
+
+        Called once on cold start (disk → RAM → VRAM). Subsequent calls
+        use the cached pipeline.
+        """
+        # ОЧИСТКА ПАМЯТИ
         
         # ОЧИСТКА ПАМЯТИ
         gc.collect()
@@ -119,18 +123,21 @@ class Flux2Generator:
         bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors')
         self._converted_dir.mkdir(parents=True, exist_ok=True)
         self._bf16_path = self._converted_dir / bf16_filename
-        
-        if not self._bf16_path.exists():
+
+        # Конвертируем и используем dict напрямую — БЕЗ записи на диск и повторного чтения
+        if self._bf16_path.exists():
+            from safetensors.torch import load_file as safe_load_file
+            bf16_sd = safe_load_file(str(self._bf16_path))
+            info(f"Using BF16 checkpoint from disk: {self._bf16_path.name}")
+        else:
             info(f"Converting FP8 → BF16 (first time, ~3 min)...")
             bf16_sd = convert_checkpoint(str(self.model_path))
             from safetensors.torch import save_file
             save_file(bf16_sd, str(self._bf16_path))
             size_mb = sum(t.numel() * t.element_size() for t in bf16_sd.values()) / 1e6
             info(f"Saved BF16 → {self._bf16_path} ({size_mb:.0f} MB)")
-            del bf16_sd
-        
-        info(f"Using BF16 checkpoint: {self._bf16_path.name}")
-        
+            info(f"Using BF16 checkpoint from RAM: {len(bf16_sd)} tensors")
+
         # ===== ЗАГРУЗКА FLUX.2 KLEIN (2x GPU 16GB) =====
         try:
             from diffusers import (
@@ -273,13 +280,47 @@ class Flux2Generator:
             self._report_vram()
             
             return self._pipe
-            
+
         except Exception as e:
             error(f"Failed to load FLUX 2 Klein: {e}")
             import traceback
             traceback.print_exc()
             raise
-    
+
+    def ensure_on_gpu(self):
+        """Ensure transformer+VAE are on GPU0. Reloads from RAM if parked.
+
+        TE (Qwen3 NF4) stays on GPU1 permanently — never moved.
+        """
+        if self._pipe is None:
+            self._pipe = self._build_pipeline()
+            self._loaded = True
+            self._parked = False
+        elif self._parked:
+            self._pipe.transformer.to(self._device_0)
+            self._pipe.vae.to(self._device_0)
+            self._parked = False
+            info("Transformer+VAE: RAM → GPU0")
+        return self._pipe
+
+    def park_to_ram(self):
+        """Move transformer+VAE to RAM, freeing GPU0. TE stays on GPU1.
+
+        Transformer fp8 weights stay in RAM (~8.9 GB). Next ensure_on_gpu()
+        reloads them to GPU0 in ~1-2 s.
+        """
+        if self._pipe is None or self._parked:
+            return
+        self._pipe.transformer.to("cpu")
+        self._pipe.vae.to("cpu")
+        self._parked = True
+        torch.cuda.empty_cache()
+        info("Transformer+VAE: GPU0 → RAM")
+
+    def _load_pipeline(self):  # backward compatibility
+        """Backward-compatible wrapper — delegates to ensure_on_gpu."""
+        return self.ensure_on_gpu()
+
     def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
                  guidance_scale=3.5, num_images=1, seed=None, model_name="FLUX2", **kwargs):
         """Generate images using FLUX.2 Klein pipeline on 2x GPU.
@@ -374,20 +415,18 @@ class Flux2Generator:
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
             
-            # Очистка между итерациями
-            if num_images > 1 and i < num_images - 1:
-                gc.collect()
-                torch.cuda.empty_cache()
+            # Очистка между итерациями — НЕ empty_cache()
+            # empty_cache() отдаёт блоки драйверу, следующий кадр делает новый cudaMalloc
+            # gc.collect() нужен только если есть явные циклы ссылок
         
         return generated
     
     def unload(self):
-        """Unload FLUX 2 from VRAM and RAM."""
+        """Unload FLUX 2 from VRAM and RAM.
+
+        Called only by model_cache.evict_all() — not per-generation.
+        """
         if self._pipe is not None:
             self._pipe = None
         self._loaded = False
-        
-        gc.collect()
-        torch.cuda.empty_cache()
-        section("UNLOAD COMPLETE", "✅")
-        info("VRAM cleared")
+        self._parked = False

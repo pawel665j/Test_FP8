@@ -38,6 +38,7 @@ from colors import (
     project_logo, banner, section, success, error, warning, info,
     separator, Colors, cpu_info, ram_info, vram_info,
 )
+import model_cache
 
 # ====== КОНСТАНТЫ ======
 HISTORY_FILE = Path(__file__).parent / ".model_history.json"
@@ -385,37 +386,39 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
         elif gen[k] != pr[k]:
             info(f"Пресет {v}: конфиг {gen[k]} → пресет {pr[k]}")
 
-    # 3. Цикл генерации — generator создаётся ОДИН РАЗ, unload в конце
-    generator = generator_class(app_config)
-    try:
-        while True:
-            gen_params = app_config.raw_config["generation"]
-            try:
-                generator.generate(
-                    prompt=gen_params["prompt"],
-                    negative_prompt=gen_params.get("negative_prompt", ""),
-                    width=gen_params.get("width", 832 if model_type == "FLUX 2" else 1024),
-                    height=gen_params.get("height", 1216 if model_type == "FLUX 2" else 1024),
-                    num_steps=gen_params.get("num_steps", default_steps),
-                    guidance_scale=gen_params.get("guidance_scale", default_cfg),
-                    num_images=1,
-                    seed=gen_params.get("seed"),
-                    model_name=model_type
-                )
-            except Exception as e:
-                error(f"{model_type} generation error: {e}")
-                import traceback
-                traceback.print_exc()
+    # 3. Цикл генерации — generator из кэша (не unload между итерациями)
+    # Определяем repo для ключа кэша
+    is_base = "base" in model_path.name.lower()
+    repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
 
-            separator()
-            print("  1 - Повторить генерацию")
-            print("  0 - Вернуться в главное меню")
-            separator()
-            if ask_choice("  Ваш выбор: ", {"0", "1"}) == "0":
-                success("Возврат в главное меню.")
-                break
-    finally:
-        generator.unload()
+    gen = model_cache.get(generator_class, app_config, model_path, repo)
+
+    gen_params = app_config.raw_config["generation"]
+    while True:
+        try:
+            gen.generate(
+                prompt=gen_params["prompt"],
+                negative_prompt=gen_params.get("negative_prompt", ""),
+                width=gen_params.get("width", 832 if model_type == "FLUX 2" else 1024),
+                height=gen_params.get("height", 1216 if model_type == "FLUX 2" else 1024),
+                num_steps=gen_params.get("num_steps", default_steps),
+                guidance_scale=gen_params.get("guidance_scale", default_cfg),
+                num_images=1,
+                seed=gen_params.get("seed"),
+                model_name=model_type
+            )
+        except Exception as e:
+            error(f"{model_type} generation error: {e}")
+            import traceback
+            traceback.print_exc()
+
+        separator()
+        print("  1 - Повторить генерацию")
+        print("  0 - Вернуться в главное меню")
+        separator()
+        if ask_choice("  Ваш выбор: ", {"0", "1"}) == "0":
+            success("Возврат в главное меню (generator остаётся в кэше).")
+            break
 
 
 # ====== ЗАГЛУШКИ ======
@@ -433,9 +436,9 @@ def clear_model_cache():
         except Exception as e:
             print(f"  [!] Error unloading {key}: {e}")
     _LOADER_CACHE.clear()
-    gc.collect()
-    torch.cuda.empty_cache()
-    torch.cuda.synchronize()
+
+    # Очищаем кэш генераторов (process-level)
+    model_cache.evict_all()
     print(f"[OK] Cache cleared. {count} model(s) freed.")
     print_system_status()
 

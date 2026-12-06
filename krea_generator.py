@@ -58,6 +58,7 @@ class KreaGenerator:
         self._device_0 = "cuda:0"
         self._device_1 = "cuda:1"
         self._blackwell = None
+        self._parked = False
         
         # Пути к моделям — без Forge
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
@@ -359,20 +360,41 @@ class KreaGenerator:
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
             
-            # Очистка между итерациями
-            if num_images > 1 and i < num_images - 1:
-                gc.collect()
-                torch.cuda.empty_cache()
+            # Очистка между итерациями — НЕ empty_cache()
         
         return generated
-    
+
+    def ensure_on_gpu(self):
+        """Ensure pipeline is on GPU. Reloads from RAM if parked."""
+        if self._pipe is None:
+            self._pipe = self._load_pipeline()
+            self._loaded = True
+            self._parked = False
+        elif self._parked:
+            self._pipe.dit.to(self._device_0)
+            self._parked = False
+            info("DiT: RAM → GPU0")
+        return self._pipe
+
+    def park_to_ram(self):
+        """Move DiT to RAM, freeing GPU0. TE+VAE stay on GPU1."""
+        if self._pipe is None or self._parked:
+            return
+        self._pipe.dit.to("cpu")
+        self._parked = True
+        torch.cuda.empty_cache()
+        info("DiT: GPU0 → RAM")
+
+    def _load_pipeline(self):  # backward compatibility
+        """Backward-compatible wrapper — delegates to ensure_on_gpu."""
+        return self.ensure_on_gpu()
+
     def unload(self):
-        """Unload KREA 2 from VRAM and RAM."""
+        """Unload KREA 2 from VRAM and RAM.
+
+        Called only by model_cache.evict_all() — not per-generation.
+        """
         if self._pipe is not None:
             self._pipe = None
         self._loaded = False
-        
-        gc.collect()
-        torch.cuda.empty_cache()
-        section("UNLOAD COMPLETE", "✅")
-        info("VRAM cleared")
+        self._parked = False
