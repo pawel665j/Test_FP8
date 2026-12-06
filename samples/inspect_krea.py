@@ -36,12 +36,14 @@ def dump(path: Path):
 
 
 def env():
-    print("\n== окружение")
+    print("\n== окружение (нативный Krea2)")
     for mod, cls in [
-        ("transformers", "Qwen3VLForConditionalGeneration"),
-        ("transformers", "AutoProcessor"),
-        ("diffusers", "AutoencoderKLWan"),
+        ("diffusers", "Krea2Pipeline"),
+        ("diffusers", "Krea2Transformer2DModel"),
+        ("diffusers", "AutoencoderKLQwenImage"),
         ("diffusers", "FlowMatchEulerDiscreteScheduler"),
+        ("transformers", "Qwen3VLModel"),
+        ("transformers", "AutoTokenizer"),
     ]:
         try:
             m = importlib.import_module(mod)
