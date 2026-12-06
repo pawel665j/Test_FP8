@@ -1,8 +1,9 @@
 """Диагностика HF-кэша: сколько реальных копий и всё ли докачалось."""
 import json
+import os
 from pathlib import Path
 
-HUB = Path(r"C:\Users\Павел\.cache\huggingface\hub")
+HUB = Path(os.environ.get("HF_HUB_CACHE") or Path.home() / ".cache" / "huggingface" / "hub")
 GB = 1024 ** 3
 
 for repo in sorted(HUB.glob("models--*")):
