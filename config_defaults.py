@@ -1,0 +1,125 @@
+"""Единый источник дефолтов конфигов. Только словари, без torch/diffusers."""
+from __future__ import annotations
+import json
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).parent.resolve()
+CONFIGS_DIR = PROJECT_ROOT / "configs"
+CONVERTED_SUBDIR = "_converted"
+
+DEFAULT_PROMPTS = {
+    "flux2": ("A head-and-shoulders portrait of a young woman, soft window light "
+              "from the left, neutral grey background, shot on 85mm lens, "
+              "natural skin, sharp focus on the eyes."),
+    "krea2": ("A cinematic head-and-shoulders portrait, soft diffused daylight, "
+              "neutral background, 85mm lens, natural skin texture."),
+    "other": "",
+}
+
+PRESETS = {
+    "flux2_base":      dict(num_steps=32, guidance_scale=4.0, width=832,  height=1152),
+    "flux2_distilled": dict(num_steps=8,  guidance_scale=1.0, width=1024, height=1024),
+    "krea2":           dict(num_steps=8,  guidance_scale=0.0, width=1024, height=1024),
+    "other":           dict(num_steps=28, guidance_scale=5.5, width=512,  height=768),
+}
+
+
+def is_converted(name: str) -> bool:
+    n = name.lower()
+    return "_bf16" in n or "_converted" in n
+
+
+def variant(model_type: str, model_name: str) -> str:
+    if model_type == "flux2":
+        return "flux2_base" if "base" in model_name.lower() else "flux2_distilled"
+    return model_type if model_type in PRESETS else "other"
+
+
+def preset_for(model_type: str, model_name: str) -> dict:
+    return dict(PRESETS[variant(model_type, model_name)])
+
+
+def make_config(model_path, model_type: str) -> dict:
+    p = Path(model_path)
+    pr = preset_for(model_type, p.name)
+    known = model_type in ("flux2", "krea2")
+    return {
+        "_comment": f"{model_type} / {variant(model_type, p.name)} — авто-конфиг",
+        "devices": {"generation": "cuda:0", "upscale": "cuda:0"},
+        "model": {
+            "models_dir": str(p.parent), "model_filename": p.name,
+            "torch_dtype": "bfloat16" if known else "float16",
+            "force_fp32": False, "use_safetensors": True, "add_watermark": False,
+        },
+        "generation": {
+            "prompt": DEFAULT_PROMPTS.get(model_type, ""),
+            "negative_prompt": "",
+            "width": pr["width"], "height": pr["height"],
+            "num_steps": pr["num_steps"], "guidance_scale": pr["guidance_scale"],
+            "num_images": 1, "seed": None,
+        },
+        # Справочная секция: генератор её НЕ читает.
+        # Реальный шедулер — FlowMatchEulerDiscrete из HF-репо + динамический mu.
+        "scheduler": {
+            "type": "FlowMatchEulerDiscreteScheduler" if known else "DPMSolverMultistepScheduler",
+            "use_karras_sigmas": not known,
+            "use_dynamic_shifting": known,
+            "_note": "informational only",
+        },
+        "output": {"output_dir": f"S:/test/output/{model_type}" if known else "S:/test/output",
+                   "format": "PNG", "quality": 100},
+        "performance": {
+            "enable_xformers": False, "enable_vae_slicing": True,
+            "enable_vae_tiling": False, "enable_attention_slicing": False,
+            "enable_cpu_offload": False,
+            "enable_model_cpu_offload": False,   # ручная раскладка по 2 GPU
+        },
+        "presets_file": "",
+        "upscale": {"enabled": False, "scale": 2, "type": "model", "tile_pad": 128,
+                    "parallel": True, "denoise_strength": 0.32, "num_steps": 24,
+                    "guidance_scale": 5.5, "tile_width": 512, "tile_height": 768,
+                    "offload_mode": "none", "enable_xformers": False},
+    }
+
+
+def apply_defaults(cfg: dict, model_type: str, model_name: str) -> list:
+    """Дозаполняет пустое, правит опасное. Валидные значения пользователя не трогает.
+    Возвращает список изменений для лога."""
+    ch, pr = [], preset_for(model_type, model_name)
+    v = variant(model_type, model_name)
+    gen = cfg.setdefault("generation", {})
+    if not gen.get("prompt"):
+        gen["prompt"] = DEFAULT_PROMPTS.get(model_type, "")
+        ch.append("prompt ← default")
+    for k in ("width", "height", "num_steps", "guidance_scale", "num_images"):
+        if gen.get(k) is None:
+            gen[k] = pr[k]
+            ch.append(f"{k} ← {pr[k]}")
+    gen.setdefault("negative_prompt", "")
+    gen.setdefault("seed", None)
+
+    g, s = gen.get("guidance_scale", 1.0), gen.get("num_steps", pr["num_steps"])
+    if v == "flux2_distilled":
+        if g > 1.0:
+            gen["guidance_scale"] = 1.0
+            ch.append(f"CFG {g} → 1.0 (distilled: CFG игнорируется)")
+        if s > 16:
+            gen["num_steps"] = 8
+            ch.append(f"steps {s} → 8 (distilled: 4-8 достаточно)")
+    elif v == "flux2_base":
+        if g <= 1.0:
+            gen["guidance_scale"] = 4.0
+            ch.append(f"CFG {g} → 4.0 (base без CFG = мыло)")
+        if s < 20:
+            gen["num_steps"] = 32
+            ch.append(f"steps {s} → 32 (base недожог при <20)")
+
+    m = cfg.setdefault("model", {})
+    if model_type in ("flux2", "krea2") and m.get("torch_dtype") != "bfloat16":
+        ch.append(f"torch_dtype {m.get('torch_dtype')} → bfloat16")
+        m["torch_dtype"] = "bfloat16"
+    perf = cfg.setdefault("performance", {})
+    if perf.get("enable_model_cpu_offload"):
+        perf["enable_model_cpu_offload"] = False
+        ch.append("model_cpu_offload → False (2 GPU вручную)")
+    return ch
