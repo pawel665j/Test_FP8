@@ -39,6 +39,9 @@ CRITICAL_PACKAGES = {
     "gguf":            ">=0.10.0",
     "sentencepiece":   ">=0.1.91,!=0.1.92",
     "protobuf":        ">=3.20.3",
+    "pydantic":        ">=2.14.0",
+    "fastapi":         ">=0.109.0",
+    "starlette":       ">=0.36.0",
 }
 
 # === Smoke-import'ы для критичных пакетов ===
