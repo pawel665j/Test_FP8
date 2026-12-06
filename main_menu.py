@@ -28,6 +28,7 @@ from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
+from config_defaults import CONFIGS_DIR, preset_for, variant, is_converted, DEFAULT_PROMPTS
 from monitor import SystemMonitor
 from main_utils import (
     detect_cuda_backend, get_torch_packages, ensure_venv,
@@ -229,65 +230,50 @@ def make_config_template(model_path: Path, detector_type: str) -> dict:
     """Создаёт шаблон конфига для FLUX2 или KREA2.
     Значения соответствуют фактическим параметрам генератора.
     """
-    is_base = "base" in model_path.name.lower()
-    if detector_type == "flux2":
-        return {
-            "devices": {"generation": "cuda:0", "upscale": "cuda:1"},
-            "model": {
-                "models_dir": str(model_path.parent),
-                "model_filename": model_path.name,
-                "torch_dtype": "bfloat16",
-                "use_safetensors": True
-            },
-            "generation": {
-                "prompt": "professional portrait photo, detailed, 8k uhd",
-                "negative_prompt": "",
-                "width": 832,
-                "height": 1216,
-                "num_steps": 32 if is_base else 8,
-                "guidance_scale": 4.0 if is_base else 1.0,
-                "num_images": 1,
-                "seed": None
-            },
-            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": False},
-            "output": {"output_dir": "S:/test/output/flux2", "format": "PNG", "quality": 100},
-            "performance": {
-                "enable_vae_slicing": True,
-                "enable_vae_tiling": True,
-                "enable_attention_slicing": False,
-                "enable_cpu_offload": False,
-                "enable_model_cpu_offload": False
-            }
-        }
-    else:  # krea2
-        return {
-            "devices": {"generation": "cuda:0", "upscale": "cuda:1"},
-            "model": {
-                "models_dir": str(model_path.parent),
-                "model_filename": model_path.name,
-                "torch_dtype": "bfloat16",
-                "use_safetensors": True
-            },
-            "generation": {
-                "prompt": "professional portrait photo, detailed, 8k uhd",
-                "negative_prompt": "",
-                "width": 1024,
-                "height": 1024,
-                "num_steps": 8,
-                "guidance_scale": 0.0,
-                "num_images": 1,
-                "seed": None
-            },
-            "scheduler": {"type": "FlowMatchEulerDiscreteScheduler", "use_karras_sigmas": False},
-            "output": {"output_dir": "S:/test/output/krea2", "format": "PNG", "quality": 100},
-            "performance": {
-                "enable_vae_slicing": True,
-                "enable_vae_tiling": True,
-                "enable_attention_slicing": False,
-                "enable_cpu_offload": False,
-                "enable_model_cpu_offload": False
-            }
-        }
+    from config_defaults import preset_for
+    pr = preset_for(detector_type, model_path.name)
+    known = detector_type in ("flux2", "krea2")
+    return {
+        "_comment": f"{detector_type} — авто-шаблон из main_menu",
+        "devices": {"generation": "cuda:0", "upscale": "cuda:0"},
+        "model": {
+            "models_dir": str(model_path.parent),
+            "model_filename": model_path.name,
+            "torch_dtype": "bfloat16",
+            "force_fp32": False,
+            "use_safetensors": True,
+            "add_watermark": False,
+        },
+        "generation": {
+            "prompt": DEFAULT_PROMPTS.get(detector_type, ""),
+            "negative_prompt": "",
+            "width": pr["width"],
+            "height": pr["height"],
+            "num_steps": pr["num_steps"],
+            "guidance_scale": pr["guidance_scale"],
+            "num_images": 1,
+            "seed": None,
+        },
+        "scheduler": {
+            "type": "FlowMatchEulerDiscreteScheduler" if known else "DPMSolverMultistepScheduler",
+            "use_karras_sigmas": not known,
+            "use_dynamic_shifting": known,
+        },
+        "output": {"output_dir": f"S:/test/output/{detector_type}", "format": "PNG", "quality": 100},
+        "performance": {
+            "enable_xformers": False,
+            "enable_vae_slicing": True,
+            "enable_vae_tiling": False,
+            "enable_attention_slicing": False,
+            "enable_cpu_offload": False,
+            "enable_model_cpu_offload": False,
+        },
+        "presets_file": "",
+        "upscale": {"enabled": False, "scale": 2, "type": "model", "tile_pad": 128,
+                    "parallel": True, "denoise_strength": 0.32, "num_steps": 24,
+                    "guidance_scale": 5.5, "tile_width": 512, "tile_height": 768,
+                    "offload_mode": "none", "enable_xformers": False},
+    }
 
 
 def ask_choice(prompt: str, allowed: set) -> str:
@@ -342,19 +328,20 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     from model_test import probe_one
     probe_one(model_path)
 
-    # 2. Выбор конфига
+    # 2. Выбор конфига — ищем по glob + используем CONFIGS_DIR из config_defaults
     configs_dir = CONFIGS_DIR
     if model_type == "FLUX 2":
-        configs = sorted({c for p in ("*flux2*.json", "*flux-2*.json") for c in configs_dir.glob(p) if "_presets" not in c.name})
+        configs = sorted({c for p in ("*flux-2*.json", "*flux2*.json") for c in configs_dir.glob(p) if "_presets" not in c.name and not is_converted(c.stem)})
     else:
-        configs = [c for c in configs_dir.glob("*krea*.json") if "_presets" not in c.name]
+        configs = [c for c in configs_dir.glob("*krea*.json") if "_presets" not in c.name and not is_converted(c.stem)]
 
     if not configs:
         info(f"No {model_type} config found. Creating template...")
-        cfg_name = f"{prefix}_config.json"
+        from config_defaults import make_config
+        cfg_name = f"{model_path.stem}_config.json"
         default_cfg_path = configs_dir / cfg_name
         default_cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        template = make_config_template(model_path, detector_type)
+        template = make_config(model_path, detector_type)
         with open(default_cfg_path, "w", encoding="utf-8") as f:
             json.dump(template, f, indent=2, ensure_ascii=False)
         configs = [default_cfg_path]
@@ -380,30 +367,16 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     app_config.raw_config["model"]["models_dir"] = str(model_path.parent)
     app_config.raw_config["model"]["model_filename"] = model_path.name
 
-    # Авто-пресет: base → 32/4.0, distilled → 8/1.0 (мягко — только если ключа нет)
-    is_base_model = "base" in model_path.name.lower()
-    if model_type == "FLUX 2":
-        gen = app_config.raw_config["generation"]
-        if is_base_model:
-            if "num_steps" not in gen:
-                gen["num_steps"] = 32
-                info("Пресет: base 32/4.0 (num_steps из конфига)")
-            elif gen["num_steps"] != 32:
-                info(f"Пресет base: конфиг {gen['num_steps']} → пресет 32")
-            if "guidance_scale" not in gen:
-                gen["guidance_scale"] = 4.0
-            elif gen["guidance_scale"] != 4.0:
-                info(f"Пресет base: конфиг {gen['guidance_scale']} → пресет 4.0")
-        else:
-            if "num_steps" not in gen:
-                gen["num_steps"] = 8
-                info("Пресет: distilled 8/1.0 (num_steps из конфига)")
-            elif gen["num_steps"] != 8:
-                info(f"Пресет distilled: конфиг {gen['num_steps']} → пресет 8")
-            if "guidance_scale" not in gen:
-                gen["guidance_scale"] = 1.0
-            elif gen["guidance_scale"] != 1.0:
-                info(f"Пресет distilled: конфиг {gen['guidance_scale']} → пресет 1.0")
+    # Авто-пресет через config_defaults (мягко — только если ключа нет)
+    pr = preset_for(detector_type, model_path.name)
+    gen = app_config.raw_config["generation"]
+    v = variant(detector_type, model_path.name)
+    for k in ("num_steps", "guidance_scale"):
+        if k not in gen:
+            gen[k] = pr[k]
+            info(f"Пресет {v}: {k} ← {pr[k]} (из конфига)")
+        elif gen[k] != pr[k]:
+            info(f"Пресет {v}: конфиг {gen[k]} → пресет {pr[k]}")
 
     # 3. Цикл генерации — generator создаётся ОДИН РАЗ, unload в конце
     generator = generator_class(app_config)
