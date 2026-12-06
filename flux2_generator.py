@@ -53,8 +53,9 @@ class Flux2Generator:
         self._repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
         self._is_base = is_base
         
-        # Путь к конвертированному BF16 чекпоинту (если есть)
+        # Путь к конвертированному BF16 чекпоинту (сохраняется в _converted/ subdir)
         self._bf16_path = None
+        self._converted_dir = self._models_dir / "_converted"
     
     def _init_blackwell(self, gpu_id: int):
         """Инициализирует Blackwell оптимизатор."""
@@ -114,9 +115,10 @@ class Flux2Generator:
         info(f"Size: {model_size:.1f} GB (FP8)")
         info(f"Path: {self.model_path}")
         
-        # Проверяем наличие конвертированного BF16 файла (v2 — новый суффикс)
+        # Проверяем наличие конвертированного BF16 файла в _converted/ поддиректории
         bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors')
-        self._bf16_path = self.model_path.parent / bf16_filename
+        self._converted_dir.mkdir(parents=True, exist_ok=True)
+        self._bf16_path = self._converted_dir / bf16_filename
         
         if not self._bf16_path.exists():
             info(f"Converting FP8 → BF16 (first time, ~3 min)...")
