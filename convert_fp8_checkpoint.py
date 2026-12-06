@@ -54,8 +54,14 @@ def _dequant(
     input_scale: torch.Tensor,
     weight_scale: torch.Tensor,
 ) -> torch.Tensor:
-    """Де-квантовать FP8 → BF16: fp32 * input_scale * weight_scale."""
-    return (weight.float() * input_scale * weight_scale).to(torch.bfloat16)
+    """Де-квантовать FP8 → BF16: fp32 * weight_scale.
+
+    input_scale — калиброванный scale активаций (для FP8-GEMM), НЕ применяется к весам.
+    """
+    w = weight.float()
+    if weight_scale is not None:
+        w = w * weight_scale.float()
+    return w.to(torch.bfloat16)
 
 
 def _dequant_if_scaled(
@@ -145,18 +151,26 @@ def convert_checkpoint(
                 sd.get(f"{prefix}.img_attn.proj.weight_scale"),
             )
 
-        # --- img_attn.norm → attn.norm_q, attn.norm_added_q, attn.norm_added_k ---
-        # query_norm.scale [128] → norm_q.weight [128] + norm_added_q.weight [128]
-        # (копируем целиком, не режем — в HF это два отдельных тензора)
-        qn_key = f"{prefix}.img_attn.norm.query_norm.scale"
-        if qn_key in sd:
-            qn = sd[qn_key]
-            result[f"{diff_prefix}.attn.norm_q.weight"] = qn
-            result[f"{diff_prefix}.attn.norm_added_q.weight"] = qn
+        # --- img_attn.norm → attn.norm_q, attn.norm_k (image-поток) ---
+        # txt_attn.norm → attn.norm_added_q, attn.norm_added_k (text-поток)
+        # ОФИЦИАЛЬНЫЙ МАППИНГ (diffusers):
+        #   norm_q / norm_k = image (img_attn)
+        #   norm_added_q / norm_added_k = text (txt_attn)
+        img_qn_key = f"{prefix}.img_attn.norm.query_norm.scale"
+        if img_qn_key in sd:
+            result[f"{diff_prefix}.attn.norm_q.weight"] = sd[img_qn_key]
 
-        kn_key = f"{prefix}.img_attn.norm.key_norm.scale"
-        if kn_key in sd:
-            result[f"{diff_prefix}.attn.norm_added_k.weight"] = sd[kn_key]
+        img_kn_key = f"{prefix}.img_attn.norm.key_norm.scale"
+        if img_kn_key in sd:
+            result[f"{diff_prefix}.attn.norm_k.weight"] = sd[img_kn_key]
+
+        txt_qn_key = f"{prefix}.txt_attn.norm.query_norm.scale"
+        if txt_qn_key in sd:
+            result[f"{diff_prefix}.attn.norm_added_q.weight"] = sd[txt_qn_key]
+
+        txt_kn_key = f"{prefix}.txt_attn.norm.key_norm.scale"
+        if txt_kn_key in sd:
+            result[f"{diff_prefix}.attn.norm_added_k.weight"] = sd[txt_kn_key]
 
         # --- img_mlp → ff.linear_in, ff.linear_out ---
         mlp0_key = f"{prefix}.img_mlp.0.weight"
@@ -197,14 +211,7 @@ def convert_checkpoint(
                 sd.get(f"{prefix}.txt_attn.proj.weight_scale"),
             )
 
-        # --- txt_attn.norm → attn.norm_q, attn.norm_k ---
-        txt_qn_key = f"{prefix}.txt_attn.norm.query_norm.scale"
-        if txt_qn_key in sd:
-            result[f"{diff_prefix}.attn.norm_q.weight"] = sd[txt_qn_key]
 
-        txt_kn_key = f"{prefix}.txt_attn.norm.key_norm.scale"
-        if txt_kn_key in sd:
-            result[f"{diff_prefix}.attn.norm_k.weight"] = sd[txt_kn_key]
 
         # --- txt_mlp → ff_context.linear_in, ff_context.linear_out ---
         txt_mlp0_key = f"{prefix}.txt_mlp.0.weight"
@@ -290,10 +297,11 @@ def convert_checkpoint(
         ].to(torch.bfloat16)
 
     # Output layers
+    # BFL хранит (shift, scale), diffusers читает (scale, shift) → swap
     if "final_layer.adaLN_modulation.1.weight" in sd:
-        result["norm_out.linear.weight"] = sd[
-            "final_layer.adaLN_modulation.1.weight"
-        ].to(torch.bfloat16)
+        w = sd["final_layer.adaLN_modulation.1.weight"].float()
+        shift, scale = w.chunk(2, dim=0)
+        result["norm_out.linear.weight"] = torch.cat([scale, shift], dim=0).to(torch.bfloat16)
     if "final_layer.linear.weight" in sd:
         result["proj_out.weight"] = sd["final_layer.linear.weight"].to(torch.bfloat16)
 

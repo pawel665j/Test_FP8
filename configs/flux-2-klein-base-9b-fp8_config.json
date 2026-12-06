@@ -1,55 +1,32 @@
 {
+  "_comment": "FLUX.2 Klein BASE-9B (FP8) — base model, CFG needed, rectified flow",
   "model": {
-    "models_dir": "S:\\SD_paint\\stable-diffusion-webui-50XX-main\\models\\Stable-diffusion",
+    "models_dir": "S:/test/models/flux2",
     "model_filename": "flux-2-klein-base-9b-fp8.safetensors",
     "torch_dtype": "float16",
-    "force_fp32": false,
     "use_safetensors": true,
     "add_watermark": false
   },
   "generation": {
-    "prompt": "",
+    "prompt": "professional portrait photo, detailed skin texture, 8k uhd, cinematic lighting",
     "negative_prompt": "",
-    "width": 512,
-    "height": 768,
-    "num_steps": 28,
-    "guidance_scale": 5.5,
+    "width": 832,
+    "height": 1216,
+    "num_steps": 32,
+    "guidance_scale": 4.0,
     "num_images": 1,
     "seed": null
   },
-  "scheduler": {
-    "type": "DPMSolverMultistepScheduler",
-    "algorithm_type": "sde-dpmsolver++",
-    "use_karras_sigmas": true,
-    "solver_order": 2,
-    "clip_skip": 1
-  },
   "output": {
-    "output_dir": "S:/test/output",
+    "output_dir": "S:/test/output/flux2",
     "format": "PNG",
     "quality": 100
   },
   "performance": {
-    "enable_xformers": false,
     "enable_vae_slicing": true,
-    "enable_vae_tiling": false,
-    "enable_attention_slicing": true,
+    "enable_vae_tiling": true,
+    "enable_attention_slicing": false,
     "enable_cpu_offload": false,
     "enable_model_cpu_offload": false
-  },
-  "presets_file": "",
-  "upscale": {
-    "enabled": false,
-    "scale": 2,
-    "tile_pad": 128,
-    "parallel": true,
-    "type": "model",
-    "denoise_strength": 0.32,
-    "num_steps": 24,
-    "guidance_scale": 5.5,
-    "tile_width": 512,
-    "tile_height": 768,
-    "offload_mode": "none",
-    "enable_xformers": false
   }
 }

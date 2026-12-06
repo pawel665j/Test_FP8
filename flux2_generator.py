@@ -48,7 +48,10 @@ class Flux2Generator:
         self.model_path = self._models_dir / self._model_filename
         
         # REPO = источник конфигов, TE, VAE, tokenizers (BF16, gated — нужен HF-токен)
-        self._repo = "black-forest-labs/FLUX.2-klein-9B"
+        # base = недистиллированная (CFG нужен), distilled = дистиллированная (CFG отключён)
+        is_base = "base" in self._model_filename.lower()
+        self._repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
+        self._is_base = is_base
         
         # Путь к конвертированному BF16 чекпоинту (если есть)
         self._bf16_path = None
@@ -159,15 +162,19 @@ class Flux2Generator:
             info("Loading converted BF16 weights from checkpoint...")
             bf16_sd = safe_load_file(str(self._bf16_path))
             transformer = Flux2Transformer2DModel.from_config(config)
-            transformer.load_state_dict(bf16_sd, strict=True)
+            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
             del bf16_sd
-            info(f"Loaded {len(transformer.state_dict())} keys (strict=True)")
+            info(f"Loaded {len(transformer.state_dict())} keys (strict=True, assign=True)")
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
             # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ
+            # Исключаем модуляцию из каста: pos_embed, norm, modulation, time_guidance_embed,
+            # x_embedder, context_embedder, proj_out — они должны остаться bf32/bf16
             transformer.enable_layerwise_casting(
                 storage_dtype=torch.float8_e4m3fn,
                 compute_dtype=torch.bfloat16,
+                skip_modules_pattern=("pos_embed", "norm", "modulation", "time_guidance_embed",
+                                      "x_embedder", "context_embedder", "proj_out"),
             )
             
             transformer = transformer.to(self._device_0)
@@ -226,6 +233,10 @@ class Flux2Generator:
                 local_files_only=True,
             )
             
+            # Устанавливаем is_distilled: base=False (CFG нужен), distilled=True (CFG отключён)
+            self._pipe.register_to_config(is_distilled=not self._is_base)
+            info(f"is_distilled={not self._is_base} (base={'base' in self._model_filename.lower()})")
+            
             # 🔥 ЖЁСТКИЙ ФИКС: переопределяем _execution_device, чтобы пайплайн
             # ВСЕГДА считал главным устройством cuda:0 (transformer), а не cuda:1 (TE)
             class Flux2KleinPipeline2GPU(Flux2KleinPipeline):
@@ -253,34 +264,18 @@ class Flux2Generator:
     
     def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
                  guidance_scale=3.5, num_images=1, seed=None, model_name="FLUX2", **kwargs):
-        """Generate images using FLUX.2 Klein pipeline on 2x GPU."""
+        """Generate images using FLUX.2 Klein pipeline on 2x GPU.
+
+        Pipeline сам кодирует текст (Qwen3-8B, chat-template, скрытые состояния слоёв 9/18/27).
+        Негатив работает только при guidance_scale > 1 и is_distilled=False.
+        """
         section("FLUX 2 KLEIN GENERATION", "⚡")
         info(f"Prompt: {prompt[:80]}...")
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
+        info(f"Base model: {self._is_base} | is_distilled={not self._is_base}")
         info("2x GPU: GPU0=Transformer(FP8)+VAE, GPU1=TE(NF4)")
         
         pipe = self._load_pipeline()
-        
-        # 🔥 РУЧНОЕ КОДИРОВАНИЕ: гарантируем, что embeds окажутся на cuda:0
-        info("Encoding prompts on GPU 1 (Text Encoder)...")
-        
-        # 1. Позитивный промпт
-        prompt_embeds, _ = pipe.encode_prompt(
-            prompt=prompt,
-            device=pipe.text_encoder.device,  # Явно на cuda:1
-        )
-        prompt_embeds = prompt_embeds.to(self._device_0)  # Переносим на cuda:0
-        
-        # 2. Негативный промпт
-        neg_embeds = None
-        if negative_prompt:
-            neg_embeds, _ = pipe.encode_prompt(
-                prompt=negative_prompt,
-                device=pipe.text_encoder.device,
-            )
-            neg_embeds = neg_embeds.to(self._device_0)
-            
-        success("Prompts encoded and moved to GPU 0 (Transformer)")
         
         from saves import ImageSaver
         
@@ -312,11 +307,11 @@ class Flux2Generator:
                     if current_seed is not None else None
                 )
                 
-                # 🔥 ВЫЗОВ PIPE: prompt=None, чтобы не перезаписывать наши embeds
+                # Pipeline сам вызывает encode_prompt → берёт скрытые состояния слоёв 9/18/27
+                # negative_prompt_embeds работает только при guidance_scale > 1 и is_distilled=False
                 result = pipe(
-                    prompt=None,                      # <-- ВАЖНО
-                    prompt_embeds=prompt_embeds,      # <-- уже на cuda:0
-                    negative_prompt_embeds=neg_embeds,# <-- уже на cuda:0
+                    prompt=prompt,
+                    negative_prompt=negative_prompt if negative_prompt and guidance_scale > 1 and not self._is_base else None,
                     width=width,
                     height=height,
                     num_inference_steps=num_steps,

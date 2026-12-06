@@ -1,30 +1,25 @@
 {
-  "_comment": "FLUX.2 Klein (Qwen3-8B TE) — универсальный шаблон",
+  "_comment": "FLUX.2 Klein distilled (Qwen3-8B TE) — distilled model, CFG disabled, 4-8 steps",
   "devices": {
     "generation": "cuda:0",
     "upscale": "cuda:0"
   },
   "model": {
-    "models_dir": "S:\\SD_paint\\stable-diffusion-webui-forge-main\\models\\Stable-diffusion",
-    "model_filename": "mistral_3_small_flux2_fp4_mixed.safetensors",
+    "models_dir": "S:/test/models/flux2",
+    "model_filename": "flux-2-klein-9b.safetensors",
     "torch_dtype": "bfloat16",
-    "force_fp32": false,
     "use_safetensors": true,
     "add_watermark": false
   },
   "generation": {
     "prompt": "professional portrait photo, detailed skin texture, 8k uhd, cinematic lighting",
     "negative_prompt": "",
-    "width": 832,
-    "height": 1216,
-    "num_steps": 20,
+    "width": 1024,
+    "height": 1024,
+    "num_steps": 8,
     "guidance_scale": 1.0,
     "num_images": 1,
     "seed": null
-  },
-  "scheduler": {
-    "type": "FlowMatchEulerDiscreteScheduler",
-    "use_karras_sigmas": true
   },
   "output": {
     "output_dir": "S:/test/output/flux2",
@@ -32,26 +27,10 @@
     "quality": 100
   },
   "performance": {
-    "enable_xformers": false,
     "enable_vae_slicing": true,
     "enable_vae_tiling": true,
     "enable_attention_slicing": false,
-    "enable_cpu_offload": true,
-    "enable_model_cpu_offload": true
-  },
-  "presets_file": "",
-  "upscale": {
-    "enabled": false,
-    "scale": 2,
-    "tile_pad": 128,
-    "parallel": true,
-    "type": "model",
-    "denoise_strength": 0.3,
-    "num_steps": 34,
-    "guidance_scale": 5.5,
-    "tile_width": 512,
-    "tile_height": 768,
-    "offload_mode": "none",
-    "enable_xformers": false
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
   }
 }

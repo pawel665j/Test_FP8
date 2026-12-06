@@ -1,0 +1,17 @@
+Fix FLUX.2 FP8 conversion and generation - 7 critical bugs
+
+convert_fp8_checkpoint.py:
+- _dequant(): remove input_scale from weight dequant (only weight_scale)
+- Fix img/txt QK-norm mapping: norm_q/k=img_attn, norm_added_q/k=txt_attn
+- final_layer.adaLN_modulation.1: swap_scale_shift (BFL stores shift,scale)
+
+flux2_generator.py:
+- load_state_dict(strict=True, assign=True) - fixes norm dtype mismatch
+- Auto-detect base vs distilled model, select correct HF repo
+- enable_layerwise_casting skip_modules_pattern (modulation, norm, etc.)
+- Remove manual encode_prompt, let pipeline handle Qwen3-8B text encoding
+
+configs:
+- base: guidance=4.0, steps=32, 832x1216, FlowMatchEuler
+- distilled: guidance=1.0, steps=8, 1024x1024
+- Remove SD-style scheduler/upscale settings
