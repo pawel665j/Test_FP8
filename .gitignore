@@ -26,3 +26,6 @@ Thumbs.db
 
 # Sample/reference scripts (not core)
 # samples/
+
+# Config files
+configs/
