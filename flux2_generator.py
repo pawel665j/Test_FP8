@@ -194,10 +194,15 @@ class Flux2Generator:
                 local_files_only=True,
             )
             
-            # 🔥 КРИТИЧЕСКИЙ ФИКС: заставляем пайплайн считать cuda:0 (transformer) 
-            # главным устройством для создания latents/timesteps, а не cuda:1 (text_encoder)
-            self._pipe.model_cpu_offload_seq = "transformer->vae->text_encoder"
-            
+            # 🔥 ЖЁСТКИЙ ФИКС: переопределяем _execution_device, чтобы пайплайн
+            # ВСЕГДА считал главным устройством cuda:0 (transformer), а не cuda:1 (TE)
+            class Flux2KleinPipeline2GPU(Flux2KleinPipeline):
+                @property
+                def _execution_device(self):
+                    return torch.device("cuda:0")
+
+            self._pipe.__class__ = Flux2KleinPipeline2GPU
+
             # pipe.to() НЕ вызывать — компоненты уже разнесены вручную
             
             self._loaded = True
@@ -230,9 +235,9 @@ class Flux2Generator:
         # 1. Позитивный промпт
         prompt_embeds, _ = pipe.encode_prompt(
             prompt=prompt,
-            device=pipe.text_encoder.device, # Явно на cuda:1
+            device=pipe.text_encoder.device,  # Явно на cuda:1
         )
-        prompt_embeds = prompt_embeds.to(self._device_0) # Переносим на cuda:0
+        prompt_embeds = prompt_embeds.to(self._device_0)  # Переносим на cuda:0
         
         # 2. Негативный промпт
         neg_embeds = None
