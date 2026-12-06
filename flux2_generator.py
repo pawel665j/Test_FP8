@@ -188,7 +188,18 @@ class Flux2Generator:
             )
             vae = vae.to(self._device_0)
             vae.enable_slicing()
-            vae.enable_tiling()
+            # vae.enable_tiling() — не нужен при 832x1216, тратит VRAM
+            
+            # Страховка: VAE ходит в SDPA напрямую, оборачиваем decode
+            from torch.nn.attention import sdpa_kernel, SDPBackend
+            _orig_decode = vae.decode
+            def _safe_decode(*a, **kw):
+                with sdpa_kernel([SDPBackend.FLASH_ATTENTION,
+                                  SDPBackend.EFFICIENT_ATTENTION,
+                                  SDPBackend.MATH]):
+                    return _orig_decode(*a, **kw)
+            vae.decode = _safe_decode
+            
             success("VAE loaded on GPU 0")
             
             # --- GPU 1: Text Encoder (Qwen3-8B, NF4 quantized) ---

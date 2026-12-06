@@ -159,13 +159,14 @@ class BlackwellOptimizer:
         gc.collect()
         torch.cuda.empty_cache()
 
-        # Включает memory-efficient attention
+        # Включаем ВСЕ доступные SDPA-бэкенды, чтобы VAE и transformer не падали
+        # с "Invalid backend" если какой-то из них недоступен
         if hasattr(torch.backends.cuda, "enable_flash_sdp"):
             torch.backends.cuda.enable_flash_sdp(True)
         if hasattr(torch.backends.cuda, "enable_mem_efficient_sdp"):
-            torch.backends.cuda.enable_mem_efficient_sdp(False)  # Медленно на Blackwell
+            torch.backends.cuda.enable_mem_efficient_sdp(True)
         if hasattr(torch.backends.cuda, "enable_math_sdp"):
-            torch.backends.cuda.enable_math_sdp(False)
+            torch.backends.cuda.enable_math_sdp(True)
 
     def get_recommended_settings(self, model_size_gb: float) -> Dict[str, Any]:
         """
