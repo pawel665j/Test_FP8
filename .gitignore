@@ -27,5 +27,11 @@ Thumbs.db
 # Sample/reference scripts (not core)
 # samples/
 
+<<<<<<< HEAD
 # Config files
 configs/
+=======
+# Config files (contents only, keep the folder)
+configs/*.json
+configs/*/*.json
+>>>>>>> f8456f5 (.gitignore: ignore configs contents (*.json), keep folder structure)
