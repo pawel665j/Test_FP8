@@ -14,11 +14,11 @@
   },
   "generation": {
     "prompt": "professional portrait photo, detailed skin texture, 8k uhd, cinematic lighting",
-    "negative_prompt": "blurry, low quality, distorted, deformed",
+    "negative_prompt": "",
     "width": 832,
     "height": 1216,
     "num_steps": 20,
-    "guidance_scale": 3.5,
+    "guidance_scale": 1.0,
     "num_images": 1,
     "seed": null
   },
