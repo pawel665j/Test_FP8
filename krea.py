@@ -34,7 +34,7 @@ def _broadcast_ref_batch(ref: torch.Tensor, bs: int) -> torch.Tensor:
     return ref[:1].expand(bs, -1, -1, -1)
 
 
-def _imgids(bs: int, frame: int, h_: int, w_: int, device: torch.device) -> torch.Tensor:
+def imgids(bs: int, frame: int, h_: int, w_: int, device: torch.device) -> torch.Tensor:
     ids = torch.zeros(h_, w_, 3, device=device, dtype=torch.float32)
     ids[..., 0] = frame
     ids[..., 1] = torch.arange(h_, device=device, dtype=torch.float32)[:, None]
@@ -378,7 +378,7 @@ class SingleStreamDiT(nn.Module):
         if ref_grids:
             positions = list(ref_positions) or [krea2_edit.DEFAULT_POSITION] * len(ref_grids)
             refids = krea2_edit.ref_position_ids(bs, list(ref_grids), (h_, w_), positions, centred=centred, device=device)
-            imgids = _imgids(bs, 0, h_, w_, device)
+            imgids = imgids(bs, 0, h_, w_, device)
             pos = torch.cat((txtpos, *refids, imgids), dim=1)
         else:
             imgpos = _imgids(bs, 0, h_, w_, device)
