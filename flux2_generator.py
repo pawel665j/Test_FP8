@@ -373,12 +373,17 @@ class Flux2Generator:
                 )
                 
                 # Pipeline сам вызывает encode_prompt → берёт скрытые состояния слоёв 9/18/27
-                # negative_prompt_embeds работает только при guidance_scale > 1 и is_distilled=False (base)
+                # Негатив работает только у base: там настоящий CFG и есть второй проход.
+                # У distilled проход один — вычитать нечего, поэтому честно предупреждаем.
                 neg_embeds = None
-                if negative_prompt and guidance_scale > 1 and not self._is_base:
-                    neg_embeds, _ = pipe.encode_prompt(
-                        prompt=negative_prompt, device=torch.device(self._device_0)
-                    )
+                if negative_prompt and guidance_scale > 1:
+                    if self._is_base:
+                        neg_embeds, _ = pipe.encode_prompt(
+                            prompt=negative_prompt, device=torch.device(self._device_0)
+                        )
+                    else:
+                        warning("Негатив проигнорирован: distilled-модель, CFG не применяется")
+                info(f"Negative: {'ON' if neg_embeds is not None else 'off'}")
                 
                 result = pipe(
                     prompt=prompt,
