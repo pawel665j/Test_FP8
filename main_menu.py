@@ -47,6 +47,14 @@ SESSION_MODEL_DIR = None
 _PROBE_CACHE: dict[tuple, list] = {}
 
 
+def _is_converter_cache(entry: dict) -> bool:
+    """Кэш конвертера = diffusers-имена без BFL-имён. Имя файла не при чём."""
+    pref = entry.get("prefixes", {})
+    diffusers = "transformer_blocks" in pref or "single_transformer_blocks" in pref
+    bfl = "double_blocks" in pref or "single_blocks" in pref
+    return diffusers and not bfl
+
+
 # ====== ИСТОРИЯ ПУТЕЙ ======
 def load_history() -> list:
     if HISTORY_FILE.exists():
@@ -150,12 +158,11 @@ def scan_models_for_menu(folder: str, verbose: bool = True) -> list:
     skipped = 0
     errors = 0
     for st in safetensors:
-        # Пропускаем кэш конвертера (не настоящая модель)
-        if "_bf16" in st.name:
-            skipped += 1
-            continue
         try:
             entry = probe_file(st, detect=True)
+            if _is_converter_cache(entry):
+                skipped += 1
+                continue
             mt = entry.get("model_type", "")
             if mt in ("flux2", "krea2"):
                 filtered.append((st, mt, entry))
