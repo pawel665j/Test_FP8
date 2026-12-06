@@ -24,6 +24,7 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error, timing, vram_info, file_saved, separator, Colors
 from blackwell_optimizer import BlackwellOptimizer
 from fp8_cast_fixer import fix_fp8_normalization
+from convert_fp8_checkpoint import convert_checkpoint
 
 
 class Flux2Generator:
@@ -119,7 +120,6 @@ class Flux2Generator:
                 BitsAndBytesConfig,
                 Qwen3ForCausalLM,
             )
-            from safetensors.torch import load_file as safe_load_file
             
             # Подавить спам от diffusers
             dlogging.set_verbosity_error()
@@ -138,12 +138,18 @@ class Flux2Generator:
             )
             transformer = Flux2Transformer2DModel.from_config(config)
             
-            # Заменяем веса на FP8 из локального файла
+            # Заменяем веса: FP8 checkpoint → BF16 state_dict с маппингом ключей
             info("Loading FP8 weights from checkpoint...")
-            fp8_sd = safe_load_file(str(self.model_path))
-            transformer.load_state_dict(fp8_sd, strict=False)
-            info(f"Совпало ключей: {len(set(transformer.state_dict()) & set(fp8_sd))} / {len(transformer.state_dict())}")
-            del fp8_sd
+            bf16_sd = convert_checkpoint(str(self.model_path))
+            info(f"Converted {len(bf16_sd)} keys → diffusers format")
+            
+            # Проверка совпадения с HF-репо
+            hf_state = transformer.state_dict()
+            matched = len(set(hf_state.keys()) & set(bf16_sd.keys()))
+            info(f"Matched: {matched} / {len(hf_state)} keys")
+            
+            transformer.load_state_dict(bf16_sd, strict=False)
+            del bf16_sd
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
             # ~10-12 ГБ VRAM на GPU0 вместо ~18 ГБ
