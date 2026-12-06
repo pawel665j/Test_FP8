@@ -23,6 +23,7 @@ torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error, timing, vram_info, file_saved, separator, Colors
 from blackwell_optimizer import BlackwellOptimizer
+from fp8_cast_fixer import fix_fp8_normalization
 
 
 class Flux2Generator:
@@ -149,6 +150,13 @@ class Flux2Generator:
                 storage_dtype=torch.float8_e4m3fn,
                 compute_dtype=torch.bfloat16,
             )
+            
+            # Fix: AdaLayerNormContinuous.linear остаётся FP32 после layerwise_casting
+            # → приводим норм-Linear к BF16, чтобы matmul не падал с dtype mismatch
+            fixed = fix_fp8_normalization(transformer)
+            if fixed:
+                info(f"Fixed {fixed} norm Linear layer(s) → BF16")
+            
             transformer = transformer.to(self._device_0)
             success("Transformer loaded on GPU 0 (FP8 storage / BF16 compute)")
             
