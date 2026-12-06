@@ -459,6 +459,15 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     params, src = resolve(detector_type, model_path.name, cfg_gen, session)
     print_params(params, src)
 
+    # Подсказка: дистиллированная модель не использует негатив
+    n = model_path.name.lower()
+    if "base" not in n and "raw" not in n:
+        info("Дистиллированная модель: негатив не применяется (один проход, CFG нет)")
+
+    if ask_line("  Enter — генерация · e — параметры: ").lower() == "e":
+        edit_params(params, src)
+        print_params(params, src)
+
     gen = model_cache.get(generator_class, app_config, model_path, repo)
 
     while True:

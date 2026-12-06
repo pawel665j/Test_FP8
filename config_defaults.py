@@ -82,6 +82,7 @@ def print_params(p: dict, src: dict):
     from colors import section, info
     section("ПАРАМЕТРЫ", "⚙")
     info(f"prompt   [{src['prompt']}] {p['prompt'][:90]}")
+    info(f"negative [{src['negative_prompt']}] {p.get('negative_prompt') or '(пусто)'}")
     info(f"size     [{src['width']}] {p['width']}x{p['height']}")
     info(f"steps    [{src['num_steps']}] {p['num_steps']}")
     info(f"CFG      [{src['guidance_scale']}] {p['guidance_scale']}")
