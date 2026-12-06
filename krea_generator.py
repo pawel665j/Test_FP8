@@ -76,6 +76,7 @@ class KreaGenerator:
                                AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler)
         from transformers import Qwen3VLModel, AutoTokenizer
         from diffusers.utils import logging as dlogging
+        from safetensors.torch import load_file as safe_load_file, save_file
         dlogging.set_verbosity_error()
 
         gc.collect(); torch.cuda.empty_cache()
@@ -88,10 +89,36 @@ class KreaGenerator:
         info(f"Model: {self._model_filename}  ({self.model_path.stat().st_size/1024**3:.1f} GB)")
         info(f"Variant: {'turbo (8/0.0)' if self._is_turbo else 'raw (28/4.5)'}  repo={self._repo}")
 
-        # --- GPU 0: transformer из локального single-file ---
-        info("Loading transformer (from_single_file)...")
-        transformer = Krea2Transformer2DModel.from_single_file(
-            str(self.model_path), torch_dtype=torch.bfloat16)
+        # --- GPU 0: transformer ---
+        # Пробуем нативный from_single_file. Если падает (offline / fp8 scales) —
+        # грузим из конвертированного BF16 чекпоинта.
+        bf16_path = self._converted_dir / (self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors'))
+        self._converted_dir.mkdir(parents=True, exist_ok=True)
+
+        transformer = None
+        if bf16_path.exists():
+            info(f"Loading BF16 checkpoint: {bf16_path.name}")
+            bf16_sd = load_file(str(bf16_path))
+            transformer = Krea2Transformer2DModel.from_config()
+            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
+            del bf16_sd
+            success("Transformer loaded from BF16 checkpoint")
+        else:
+            info("Loading transformer (from_single_file)...")
+            try:
+                transformer = Krea2Transformer2DModel.from_single_file(
+                    str(self.model_path), torch_dtype=torch.bfloat16)
+            except Exception as e:
+                warning(f"from_single_file failed: {e}")
+                info("Converting FP8 → BF16 (first time, ~5 min)...")
+                bf16_sd = convert_krea2_fp8_to_bf16(str(self.model_path))
+                save_file(bf16_sd, str(bf16_path))
+                size_mb = sum(t.numel() * t.element_size() for t in bf16_sd.values()) / 1e6
+                info(f"Saved BF16 → {bf16_path.name} ({size_mb:.0f} MB)")
+                transformer = Krea2Transformer2DModel.from_config()
+                transformer.load_state_dict(bf16_sd, strict=True, assign=True)
+                del bf16_sd
+
         transformer.enable_layerwise_casting(
             storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16,
             skip_modules_pattern=("norm", "scale_shift", "text_fusion", "img_in", "txt_in",
@@ -231,3 +258,33 @@ class KreaGenerator:
         gc.collect(); torch.cuda.empty_cache()
         section("UNLOAD COMPLETE", "✅")
         info("VRAM cleared")
+
+
+def convert_krea2_fp8_to_bf16(checkpoint_path: str) -> dict:
+    """Convert Krea2 FP8 scaled checkpoint to BF16.
+
+    Krea2 uses per-channel FP8 scales (weight_scale) for each linear layer.
+    Dequant: weight * weight_scale (row-wise).
+    """
+    from safetensors.torch import load_file as safe_load_file
+
+    sd = safe_load_file(checkpoint_path)
+    bf16_sd = {}
+
+    for key, tensor in sd.items():
+        if not isinstance(tensor, torch.Tensor):
+            bf16_sd[key] = tensor
+            continue
+
+        base = key[:-len(".weight")] if key.endswith(".weight") else key
+        ws = sd.get(base + "weight_scale")
+
+        if ws is not None and tensor.dtype == torch.float8_e4m3fn:
+            weight_fp16 = tensor.float()
+            scale = ws.float()
+            weight_bf16 = (weight_fp16 * scale.unsqueeze(1)).to(torch.bfloat16)
+            bf16_sd[key] = weight_bf16
+        else:
+            bf16_sd[key] = tensor.to(torch.bfloat16)
+
+    return bf16_sd
