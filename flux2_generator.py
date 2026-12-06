@@ -158,12 +158,8 @@ class Flux2Generator:
             # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
             info("Loading converted BF16 weights from checkpoint...")
             bf16_sd = safe_load_file(str(self._bf16_path))
-            
-            # Сокращаем пик RAM: empty weights + assign (без float32-копии)
-            from accelerate import init_empty_weights
-            with init_empty_weights():
-                transformer = Flux2Transformer2DModel.from_config(config)
-            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
+            transformer = Flux2Transformer2DModel.from_config(config)
+            transformer.load_state_dict(bf16_sd, strict=True)
             del bf16_sd
             info(f"Loaded {len(transformer.state_dict())} keys (strict=True)")
             
