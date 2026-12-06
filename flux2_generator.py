@@ -142,6 +142,7 @@ class Flux2Generator:
             info("Loading FP8 weights from checkpoint...")
             fp8_sd = safe_load_file(str(self.model_path))
             transformer.load_state_dict(fp8_sd, strict=False)
+            info(f"Совпало ключей: {len(set(transformer.state_dict()) & set(fp8_sd))} / {len(transformer.state_dict())}")
             del fp8_sd
             
             # Layerwise casting: fp8-хранение + bf16-вычисление
