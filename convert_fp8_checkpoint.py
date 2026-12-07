@@ -49,7 +49,7 @@ from safetensors.torch import load_file as safe_load_file
 logger = logging.getLogger(__name__)
 
 
-USE_INPUT_SCALE = True  # стандарт: W = fp8 * weight_scale; input_scale — скейл АКТИВАЦИЙ
+USE_INPUT_SCALE = False  # RMS probe: w*ws*is → ×4–×13 меньше сигнала, double-scaling kill
 
 
 def _dequant(
