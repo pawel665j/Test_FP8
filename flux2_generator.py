@@ -135,13 +135,14 @@ class Flux2Generator:
         self._bf16_path = self._converted_dir / bf16_filename
 
         # Конвертируем и используем dict напрямую — БЕЗ записи на диск и повторного чтения
-        bf16_sd = None
         if self._bf16_path.exists():
+            from safetensors.torch import load_file as safe_load_file
             bf16_sd = safe_load_file(str(self._bf16_path))
             info(f"Using BF16 checkpoint from disk: {self._bf16_path.name}")
         else:
             info(f"Converting FP8 → BF16 (first time, ~3 min)...")
             bf16_sd = convert_checkpoint(str(self.model_path))
+            from safetensors.torch import save_file
             save_file(bf16_sd, str(self._bf16_path))
             size_mb = sum(t.numel() * t.element_size() for t in bf16_sd.values()) / 1e6
             info(f"Saved BF16 → {self._bf16_path} ({size_mb:.0f} MB)")
@@ -183,8 +184,7 @@ class Flux2Generator:
             
             # Загружаем конвертированный BF16 state_dict (233/233 match с HF)
             info("Loading converted BF16 weights from checkpoint...")
-            if bf16_sd is None:
-                bf16_sd = safe_load_file(str(self._bf16_path))
+            bf16_sd = safe_load_file(str(self._bf16_path))
             transformer = Flux2Transformer2DModel.from_config(config)
             transformer.load_state_dict(bf16_sd, strict=True, assign=True)
             del bf16_sd
