@@ -23,6 +23,9 @@ PRESETS = {
     "other":           dict(num_steps=28, guidance_scale=5.5, width=512,  height=768),
 }
 
+PRESET_KEY = {("flux2", "base"): "flux2_base", ("flux2", "distilled"): "flux2_distilled",
+              ("krea2", "turbo"): "krea2"}
+
 # Разрешения для выбора в сессии
 SIZES = [
     ("верт 832x1216", 832, 1216),
@@ -39,24 +42,32 @@ def is_converted(name: str) -> bool:
     return "_bf16" in n or "_converted" in n
 
 
-def variant(model_type: str, model_name: str) -> str:
+def variant(model_type: str, model_name: str = "", explicit: str | None = None) -> str:
+    """Вариант модели для пресета.
+
+    explicit — явный вариант из конфига/metadata (приоритет).
+    model_name — legacy fallback для миграции (имя файла).
+    """
+    if (model_type, explicit) in PRESET_KEY:
+        return PRESET_KEY[(model_type, explicit)]
     if model_type == "flux2":
-        # base = есть слово "base" в имени, distilled = нет
         return "flux2_base" if "base" in model_name.lower() else "flux2_distilled"
+    if model_type == "krea2":
+        return "krea2_raw" if ("raw" in model_name.lower() or "base" in model_name.lower()) else "krea2"
     return model_type if model_type in PRESETS else "other"
 
 
-def preset_for(model_type: str, model_name: str) -> dict:
-    return dict(PRESETS[variant(model_type, model_name)])
+def preset_for(model_type: str, model_name: str = "", explicit: str | None = None) -> dict:
+    return dict(PRESETS[variant(model_type, model_name, explicit)])
 
 
-def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict) -> tuple:
+def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict, explicit: str | None = None) -> tuple:
     """Резолв параметров: session > config > preset.
 
     Returns:
         (params: dict, source: dict) — значения и источник каждого ключа.
     """
-    pr = preset_for(model_type, model_name)
+    pr = preset_for(model_type, model_name, explicit)
     params, source = {}, {}
     for k in ("prompt", "negative_prompt", "width", "height",
               "num_steps", "guidance_scale", "seed", "num_images"):
@@ -90,9 +101,9 @@ def print_params(p: dict, src: dict):
     info(f"кадров   [{src['num_images']}] {p['num_images']}")
 
 
-def make_config(model_path, model_type: str) -> dict:
+def make_config(model_path, model_type: str, explicit: str | None = None) -> dict:
     p = Path(model_path)
-    pr = preset_for(model_type, p.name)
+    pr = preset_for(model_type, p.name, explicit)
     known = model_type in ("flux2", "krea2")
     return {
         "_comment": f"{model_type} / {variant(model_type, p.name)} — авто-конфиг",
@@ -133,11 +144,11 @@ def make_config(model_path, model_type: str) -> dict:
     }
 
 
-def apply_defaults(cfg: dict, model_type: str, model_name: str) -> list:
+def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: str | None = None) -> list:
     """Дозаполняет пустое, правит опасное. Валидные значения пользователя не трогает.
     Возвращает список изменений для лога."""
-    ch, pr = [], preset_for(model_type, model_name)
-    v = variant(model_type, model_name)
+    ch, pr = [], preset_for(model_type, model_name, explicit)
+    v = variant(model_type, model_name, explicit)
     gen = cfg.setdefault("generation", {})
     if not gen.get("prompt"):
         gen["prompt"] = DEFAULT_PROMPTS.get(model_type, "")
@@ -164,6 +175,10 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str) -> list:
         if s < 20:
             gen["num_steps"] = 32
             ch.append(f"steps {s} → 32 (base недожог при <20)")
+    elif v == "krea2":
+        if s > 12:
+            gen["num_steps"] = 8
+            ch.append(f"steps {s} → 8 (turbo: 8 достаточно)")
 
     m = cfg.setdefault("model", {})
     if model_type in ("flux2", "krea2") and m.get("torch_dtype") != "bfloat16":

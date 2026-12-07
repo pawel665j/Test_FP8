@@ -86,14 +86,21 @@ def get_models_dir() -> str:
     """Get the current models directory path."""
     return _models_dir
 
-def _detect_model_type(filename: str) -> str:
-    """Определяет тип модели по имени файла."""
-    n = filename.lower()
-    if "flux-2" in n or "flux2" in n:
-        return "flux2"
-    if "krea" in n:
-        return "krea2"
-    return "other"
+def _detect_model_type(model_path: Path) -> str:
+    """Семейство по структуре заголовка. Имя файла не участвует."""
+    from model_detector import detect_model_type
+    mt = detect_model_type(model_path)
+    return mt if mt in ("flux2", "krea2") else "other"
+
+
+def _type_from_config(cfg: dict) -> str:
+    """Семейство из конфига; если нет — структурно по пути. Никогда по имени."""
+    mt = cfg.get("model", {}).get("model_type", "")
+    if mt in ("flux2", "krea2"):
+        return mt
+    m = cfg.get("model", {})
+    p = Path(m.get("models_dir", DEFAULT_MODELS_DIR)) / m.get("model_filename", "")
+    return _detect_model_type(p) if p.is_file() else "other"
 
 
 def auto_create_configs_for_folder(folder: str) -> list[Path]:
@@ -103,6 +110,7 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
     Возвращает список созданных/обновлённых конфигов.
     """
     from config_defaults import make_config, apply_defaults, is_converted
+    from model_variant import infer_variant
 
     folder_path = Path(folder)
     if not folder_path.is_dir():
@@ -116,22 +124,31 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
             continue
 
         config_path = CONFIGS_DIR / f"{model_path.stem}_config.json"
-        model_type = _detect_model_type(model_path.name)
+        model_type = _detect_model_type(model_path)
 
         try:
             if not config_path.exists():
-                # Создаём новый конфиг из шаблона
                 cfg = make_config(model_path, model_type)
+                cfg.setdefault("model", {})["model_type"] = model_type
                 with open(config_path, "w", encoding="utf-8") as f:
                     json.dump(cfg, f, indent=2, ensure_ascii=False)
                 print(f"[+] Created: {config_path}")
                 created_configs.append(config_path)
             else:
-                # Нормализуем существующий — дозаполняем пустое, правим опасное
                 with open(config_path, "r", encoding="utf-8") as f:
                     cfg = json.load(f)
 
-                changes = apply_defaults(cfg, model_type, model_path.name)
+                changes = []
+                stored = cfg.setdefault("model", {}).get("model_type", "")
+                if stored != model_type:
+                    cfg["model"]["model_type"] = model_type
+                    changes.append(f"model_type: {stored or '∅'} → {model_type}")
+                v, vsrc = infer_variant(model_type, model_path, cfg)
+                if v and cfg["model"].get("variant") != v:
+                    cfg["model"]["variant"] = v
+                    changes.append(f"variant ← {v} ({vsrc})")
+                changes += apply_defaults(cfg, model_type, model_path.name,
+                                          explicit=cfg["model"].get("variant") or None)
                 if changes:
                     with open(config_path, "w", encoding="utf-8") as f:
                         json.dump(cfg, f, indent=2, ensure_ascii=False)
@@ -163,7 +180,7 @@ def fix_scheduler() -> list[Path]:
 
             sched = cfg.get("scheduler", {})
             old_type = sched.get("type", "")
-            model_type = _detect_model_type(cfg.get("model", {}).get("model_filename", ""))
+            model_type = _type_from_config(cfg)
 
             if model_type in ("flux2", "krea2") and old_type == "DPMSolverMultistepScheduler":
                 cfg.setdefault("scheduler", {})["type"] = "FlowMatchEulerDiscreteScheduler"

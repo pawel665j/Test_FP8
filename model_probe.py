@@ -60,7 +60,7 @@ def fingerprint(hdr: dict) -> Tuple[Set[str], Dict]:
     Returns:
         (suffixes, shapes) — нормализованные суффиксы и их shapes
     """
-    keys = list(hdr.keys())
+    keys = [k for k in hdr if "shape" in hdr.get(k, {})]
     pfx, pfx_len = _normalize_prefix(keys)
     suffixes = set()
     shapes = {}
@@ -75,6 +75,15 @@ def fingerprint(hdr: dict) -> Tuple[Set[str], Dict]:
 # ============================================================================
 # Rules: all/none/shape — точное совпадение суффиксов
 # ============================================================================
+# Provenance (2026-12-08):
+#   flux2  — эталоны FLUX.2-klein-9B + FLUX.2-klein-base-9B (diffusers, transformer/*.safetensors)
+#            маркеры: double_stream_modulation_img. / double_stream_modulation_txt.
+#   krea2  — bootstrap из native-чекпойнтов (эталонный diffusers отсутствует, только config.json)
+#            маркеры: txtfusion. + last.modulation. (оба нужны)
+#   flux   — эталон FLUX.1-dev (diffusers, transformer/*.safetensors)
+#            маркеры: double_blocks. + single_blocks. / single_transformer_blocks.
+#   Все остальные — по уникальным ключам из model_index.json / config.json репо.
+#   Имя файла НЕ участвует в детекции — только ключи state_dict.
 
 RULES = [
     # ---- FLUX.2 (double_stream_modulation_img/txt — вынесенная модуляция) ----
@@ -88,7 +97,7 @@ RULES = [
          none=()),
 
     # ---- Krea2 (txtfusion + last.modulation — оба нужны) ----
-    dict(id="krea2", priority=92,
+    dict(id="krea2", priority=90,
          all=("txtfusion.", "last.modulation."),
          none=()),
 

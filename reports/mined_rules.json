@@ -1,0 +1,14 @@
+{
+  "flux": [
+    "guidance_in.",
+    "img_in.bias"
+  ],
+  "flux2": [
+    "double_stream_modulation_txt.",
+    "double_stream_modulation_img."
+  ],
+  "krea2": [
+    "first.weight",
+    "first.bias"
+  ]
+}

@@ -35,9 +35,14 @@ class Flux2Generator:
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
         self.model_path = self._models_dir / self._model_filename
-        is_base = "base" in self._model_filename.lower()
-        self._is_base = is_base
-        _name = "FLUX.2-klein-base-9B" if is_base else "FLUX.2-klein-9B"
+        v = self.cfg.get("model", {}).get("variant", "")
+        if v in ("base", "distilled"):
+            self._is_base = v == "base"
+            info(f"variant={v} (источник: config)")
+        else:
+            self._is_base = "base" in self._model_filename.lower()
+            warning("variant нет в конфиге — legacy по имени. Запиши model.variant.")
+        _name = "FLUX.2-klein-base-9B" if self._is_base else "FLUX.2-klein-9B"
         self._repo = f"black-forest-labs/{_name}"          # запасной вариант
         for _cand in (self._models_dir.parent / _name,     # S:\test\models\FLUX.2-...
                       self._models_dir / _name):

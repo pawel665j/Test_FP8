@@ -38,22 +38,24 @@ class KreaGenerator:
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
 
-        # Определяем variant по метаданным чекпоинта, а не по имени
+        # Определяем variant: config → metadata → default
         components_dir = Path(self.cfg.get("model", {}).get("components_dir", "S:/test/models"))
-        name = "Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"
-        self._is_turbo = True  # fallback
+        v = self.cfg.get("model", {}).get("variant", "")
+        flag = None
         try:
             from safetensors import safe_open
             with safe_open(str(self.model_path), framework="pt") as f:
                 md = f.metadata() or {}
             flag = md.get("krea2_is_distilled") or md.get("is_distilled")
-            if flag is not None:
-                self._is_turbo = str(flag).lower() != "false"
         except Exception:
             pass
-        # Определяем имя по метаданным или имени файла
-        if not ("raw" in self._model_filename.lower() or "base" in self._model_filename.lower()):
-            self._is_turbo = True
+        if v == "turbo":
+            self._is_turbo, src = True, "config"
+        elif flag is not None:
+            self._is_turbo, src = str(flag).lower() != "false", "metadata"
+        else:
+            self._is_turbo, src = True, "default(turbo)"
+        info(f"is_distilled={self._is_turbo} (источник: {src})")
         _name = "Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"
         # Приоритет: локальная папка > HF-кэш
         self._repo = f"CalamitousFelicitousness/{_name}"

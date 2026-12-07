@@ -81,29 +81,25 @@ from model_keys import (
 from pathlib import Path
 from typing import Optional
 
+_DETECT_CACHE: dict[tuple, str] = {}
 
-def detect_model_type(model_path) -> str:
-    """Быстрая детекция типа модели из safetensors заголовка.
-    
-    Args:
-        model_path: Путь к .safetensors файлу
-        
-    Returns:
-        Строка типа: "flux2", "krea2", "flux", "sdxl", "sd15", "unknown"
-    """
+
+def detect_model_type(model_path, hdr=None) -> str:
+    """Тип модели только по ключам. Имя файла не участвует нигде."""
     model_path = Path(model_path)
+    key = None
     try:
-        import json
-        import struct
-        
-        with model_path.open("rb") as f:
-            (n,) = struct.unpack("<Q", f.read(8))
-            hdr = json.loads(f.read(n))
-        
+        if hdr is None:
+            st = model_path.stat()
+            key = (str(model_path), st.st_mtime_ns, st.st_size)
+            if key in _DETECT_CACHE:
+                return _DETECT_CACHE[key]
+            hdr = read_header(model_path)
         suffixes, shapes = fingerprint(hdr)
-        mt = detect_from_fingerprint(suffixes, shapes)
-        # Имя файла больше не участвует в детекции — только ключи
-        return mt or _detect_legacy(hdr, "") or "unknown"
+        mt = detect_from_fingerprint(suffixes, shapes) or _detect_legacy(hdr, "") or "unknown"
+        if key is not None:
+            _DETECT_CACHE[key] = mt
+        return mt
     except Exception:
         return "unknown"
 

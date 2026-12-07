@@ -57,6 +57,39 @@ def _is_converter_cache(entry: dict) -> bool:
     return diffusers and not bfl
 
 
+def configs_for_model(model_path: Path, detector_type: str) -> list:
+    """Находит конфиги: связанные по имени → связанные по семейству."""
+    bound, family = [], []
+    for c in sorted(CONFIGS_DIR.glob("*.json")):
+        if "_presets" in c.name or is_converted(c.stem):
+            continue
+        try:
+            m = json.loads(c.read_text("utf-8")).get("model", {})
+        except Exception:
+            continue
+        if m.get("model_filename") == model_path.name:
+            bound.append(c)
+        elif m.get("model_type") == detector_type:
+            family.append(c)
+    return bound or family
+
+
+def resolve_variant(model_path: Path, raw: dict, detector_type: str) -> str:
+    """Определяет вариант: config → metadata → вопрос (один раз)."""
+    from model_variant import VARIANTS, infer_variant
+    allowed = VARIANTS[detector_type]
+    v, src = infer_variant(detector_type, model_path, raw)
+    if v:
+        if src == "metadata":
+            info(f"Вариант {v} — из metadata чекпойнта")
+        return v
+    default = allowed[0]
+    info("Ключи base/distilled идентичны; варианта нет ни в конфиге, ни в metadata.")
+    choice = ask_choice(f"  Вариант [{'/'.join(allowed)}] (Enter={default}): ",
+                        set(allowed) | {""})
+    return default if choice in ("", "0") else choice
+
+
 # ====== ИСТОРИЯ ПУТЕЙ ======
 def load_history() -> list:
     if HISTORY_FILE.exists():
@@ -396,18 +429,19 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
 
     # 2. Выбор конфига — ищем по glob + используем CONFIGS_DIR из config_defaults
     configs_dir = CONFIGS_DIR
-    if model_type == "FLUX 2":
-        configs = sorted({c for p in ("*flux-2*.json", "*flux2*.json") for c in configs_dir.glob(p) if "_presets" not in c.name and not is_converted(c.stem)})
-    else:
-        configs = [c for c in configs_dir.glob("*krea*.json") if "_presets" not in c.name and not is_converted(c.stem)]
+    configs = configs_for_model(model_path, detector_type)
 
     if not configs:
         info(f"No {model_type} config found. Creating template...")
         from config_defaults import make_config
-        cfg_name = f"{model_path.stem}_config.json"
-        default_cfg_path = configs_dir / cfg_name
+        default_cfg_path = configs_dir / f"{model_path.stem}_config.json"
         default_cfg_path.parent.mkdir(parents=True, exist_ok=True)
         template = make_config(model_path, detector_type)
+        template.setdefault("model", {}).update({"model_type": detector_type, "variant": ""})
+        template["model"]["variant"] = resolve_variant(model_path, template, detector_type)
+        pr = preset_for(detector_type, model_path.name, explicit=template["model"]["variant"])
+        template["generation"].update({k: pr[k] for k in ("width", "height", "num_steps", "guidance_scale")})
+        template["output"]["output_dir"] = "S:/test/output"
         with open(default_cfg_path, "w", encoding="utf-8") as f:
             json.dump(template, f, indent=2, ensure_ascii=False)
         configs = [default_cfg_path]
@@ -437,23 +471,25 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
         return
     raw["model"]["models_dir"] = str(model_path.parent)
     raw["model"]["model_filename"] = model_path.name
+    variant_name = resolve_variant(model_path, raw, detector_type)
+    raw["model"]["model_type"] = detector_type
+    raw["model"]["variant"] = variant_name
     Path(config_path).write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
     app_config = AppConfig(config_path)
 
     # 3. Цикл генерации — generator из кэша (не unload между итерациями)
     # Определяем repo для ключа кэша
-    is_base = "base" in model_path.name.lower()
-    repo = "black-forest-labs/FLUX.2-klein-base-9B" if is_base else "black-forest-labs/FLUX.2-klein-9B"
+    from model_variant import repo_for
+    repo = repo_for(detector_type, variant_name)
 
     # Резолв параметров: session > config > preset
     cfg_gen = app_config.raw_config["generation"]
     session = session_store.load(model_path.name)
-    params, src = resolve(detector_type, model_path.name, cfg_gen, session)
+    params, src = resolve(detector_type, model_path.name, cfg_gen, session, explicit=variant_name)
     print_params(params, src)
 
     # Подсказка: дистиллированная модель не использует негатив
-    n = model_path.name.lower()
-    if "base" not in n and "raw" not in n:
+    if variant_name in ("distilled", "turbo"):
         info("Дистиллированная модель: негатив не применяется (один проход, CFG нет)")
 
     if ask_line("  Enter — генерация · e — параметры: ").lower() == "e":
