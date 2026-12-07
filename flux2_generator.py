@@ -130,7 +130,7 @@ class Flux2Generator:
         info(f"Path: {self.model_path}")
         
         # Проверяем наличие конвертированного BF16 файла в _converted/ поддиректории
-        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors')
+        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v3.safetensors')
         self._converted_dir.mkdir(parents=True, exist_ok=True)
         self._bf16_path = self._converted_dir / bf16_filename
 
@@ -277,6 +277,10 @@ class Flux2Generator:
 
             self._pipe.__class__ = Flux2KleinPipeline2GPU
 
+            # Применяем фиксы: dynamic padding (min 512, cap 4096), no 512-cut
+            from flux2_fixes import apply_flux2_fixes
+            apply_flux2_fixes(self._pipe)
+
             # pipe.to() НЕ вызывать — компоненты уже разнесены вручную
             
             self._loaded = True
@@ -327,7 +331,7 @@ class Flux2Generator:
         """Backward-compatible wrapper — delegates to ensure_on_gpu."""
         return self.ensure_on_gpu()
 
-    def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
+    def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=28,
                  guidance_scale=3.5, num_images=1, seed=None, model_name="FLUX2", **kwargs):
         """Generate images using FLUX.2 Klein pipeline on 2x GPU.
 
@@ -379,7 +383,8 @@ class Flux2Generator:
                 if negative_prompt and guidance_scale > 1:
                     if self._is_base:
                         neg_embeds, _ = pipe.encode_prompt(
-                            prompt=negative_prompt, device=torch.device(self._device_0)
+                            prompt=negative_prompt, device=torch.device(self._device_0),
+                            max_sequence_length=4096,
                         )
                     else:
                         warning("Негатив проигнорирован: distilled-модель, CFG не применяется")

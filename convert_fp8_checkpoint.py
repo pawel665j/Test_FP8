@@ -49,6 +49,9 @@ from safetensors.torch import load_file as safe_load_file
 logger = logging.getLogger(__name__)
 
 
+USE_INPUT_SCALE = True  # стандарт: W = fp8 * weight_scale; input_scale — скейл АКТИВАЦИЙ
+
+
 def _dequant(
     weight: torch.Tensor,
     input_scale: torch.Tensor,
@@ -58,9 +61,9 @@ def _dequant(
 
     input_scale — калиброванный scale активаций (для FP8-GEMM), НЕ применяется к весам.
     """
-    w = weight.float()
-    if weight_scale is not None:
-        w = w * weight_scale.float()
+    w = weight.float() * weight_scale.float()
+    if USE_INPUT_SCALE:
+        w = w * input_scale
     return w.to(torch.bfloat16)
 
 
@@ -162,26 +165,16 @@ def convert_checkpoint(
                 sd.get(f"{prefix}.img_attn.proj.weight_scale"),
             )
 
-        # --- img_attn.norm → attn.norm_q, attn.norm_k (image-поток) ---
-        # txt_attn.norm → attn.norm_added_q, attn.norm_added_k (text-поток)
-        # ОФИЦИАЛЬНЫЙ МАППИНГ (diffusers):
-        #   norm_q / norm_k = image (img_attn)
-        #   norm_added_q / norm_added_k = text (txt_attn)
-        img_qn_key = f"{prefix}.img_attn.norm.query_norm.scale"
-        if img_qn_key in sd:
-            result[f"{diff_prefix}.attn.norm_q.weight"] = sd[img_qn_key]
-
-        img_kn_key = f"{prefix}.img_attn.norm.key_norm.scale"
-        if img_kn_key in sd:
-            result[f"{diff_prefix}.attn.norm_k.weight"] = sd[img_kn_key]
-
-        txt_qn_key = f"{prefix}.txt_attn.norm.query_norm.scale"
-        if txt_qn_key in sd:
-            result[f"{diff_prefix}.attn.norm_added_q.weight"] = sd[txt_qn_key]
-
-        txt_kn_key = f"{prefix}.txt_attn.norm.key_norm.scale"
-        if txt_kn_key in sd:
-            result[f"{diff_prefix}.attn.norm_added_k.weight"] = sd[txt_kn_key]
+        # img → norm_q/k, txt → norm_added_q/k (в diffusers norm_q = IMG-поток!)
+        for src, dst in (
+            ("img_attn.norm.query_norm.scale", "attn.norm_q.weight"),
+            ("img_attn.norm.key_norm.scale",   "attn.norm_k.weight"),
+            ("txt_attn.norm.query_norm.scale", "attn.norm_added_q.weight"),
+            ("txt_attn.norm.key_norm.scale",   "attn.norm_added_k.weight"),
+        ):
+            k = f"{prefix}.{src}"
+            if k in sd:
+                result[f"{diff_prefix}.{dst}"] = sd[k]
 
         # --- img_mlp → ff.linear_in, ff.linear_out ---
         mlp0_key = f"{prefix}.img_mlp.0.weight"
