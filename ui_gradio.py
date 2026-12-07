@@ -492,81 +492,65 @@ html, body, gradio-app, .gradio-container { background:#f3f1ec !important; }
 def build_gen_tab(demo, mtype, label):
     d = DEFAULTS[mtype]
     with gr.Tab(label):
-        with gr.Row():
-            with gr.Column(scale=5):
-                with gr.Row():
-                    folder = gr.Textbox(value=_default_models_dir(), label="Папка моделей", scale=5)
-                    refresh = gr.Button("🔄", scale=1, min_width=52)
-                model = gr.Dropdown([], label="Модель")
-                with gr.Row():
-                    cfgs = list_configs(mtype)
-                    cfg = gr.Dropdown(cfgs, label="Конфиг", value=(cfgs or [None])[0], scale=3)
-                    status = gr.Textbox(label="Статус", interactive=False, lines=1, scale=2)
-                prompt = gr.Textbox(label="Prompt", lines=3)
-                neg = gr.Textbox(label="Negative prompt", lines=1, visible=d["neg"])
-                preset = gr.Radio(PRESETS[mtype], value=PRESETS[mtype][0], label="Пресет")
-                with gr.Row():
-                    w = gr.Slider(512, 2048, d["w"], step=64, label="Width")
-                    h = gr.Slider(512, 2048, d["h"], step=64, label="Height")
-                with gr.Row():
-                    steps = gr.Slider(1, 100, d["steps"], step=1, label="Steps")
-                    cfg_s = gr.Slider(0, 20, d["cfg"], step=0.1, label="CFG")
-                with gr.Row():
-                    seed = gr.Number(value=-1, label="Seed (-1 = random)", precision=0, scale=3)
-                    dice = gr.Button("🎲", scale=1, min_width=52)
-                    batch = gr.Slider(1, 4, 1, step=1, label="Batch", scale=2)
-                with gr.Row():
-                    btn = gr.Button("🚀 Generate", variant="primary", size="lg", scale=3)
-                    reset = gr.Button("↺ Сброс", scale=1)
-            with gr.Column(scale=7):
-                with gr.Row():
-                    preflight = gr.HTML(preflight_html(_default_models_dir(), "", mtype))
-                    recipe = gr.HTML(recipe_html(d["w"], d["h"], d["steps"], d["cfg"], -1, 1, mtype))
-                empty = gr.HTML(
-                    '<div class="ff-empty"><div class="ff-empty-ic">🧈</div>'
-                    '<div class="ff-empty-t">Готов к генерации</div>'
-                    '<div class="ff-empty-s">Выбери модель и жми Generate</div></div>')
-                image = gr.Image(label="Результат", type="filepath", height=430,
-                                 show_download_button=True, visible=False)
-                with gr.Row():
-                    with gr.Accordion("📜 Лог", open=False):
-                        log = gr.HTML(term_html("Ожидание первой генерации.", "CONSOLE"))
-                    with gr.Accordion("🖼 Галерея", open=False):
-                        gallery = gr.Gallery(label="Последние", columns=4, height=150, object_fit="cover")
+        with gr.Column():
+            with gr.Row():
+                folder = gr.Textbox(value=_default_models_dir(), label="Папка моделей", scale=5)
+                refresh = gr.Button("🔄", scale=1, min_width=52)
+            model = gr.Dropdown([], label="Модель")
+            with gr.Row():
+                cfgs = list_configs(mtype)
+                cfg = gr.Dropdown(cfgs, label="Конфиг", value=(cfgs or [None])[0], scale=3)
+                status = gr.Textbox(label="Статус", interactive=False, lines=1, scale=2)
+            prompt = gr.Textbox(label="Prompt", lines=2)
+            neg = gr.Textbox(label="Negative prompt", lines=1, visible=d["neg"])
+            preset = gr.Radio(PRESETS[mtype], value=PRESETS[mtype][0], label="Пресет")
+            with gr.Row():
+                w = gr.Slider(512, 2048, d["w"], step=64, label="Width")
+                h = gr.Slider(512, 2048, d["h"], step=64, label="Height")
+            with gr.Row():
+                steps = gr.Slider(1, 100, d["steps"], step=1, label="Steps")
+                cfg_s = gr.Slider(0, 20, d["cfg"], step=0.1, label="CFG")
+            with gr.Row():
+                seed = gr.Number(value=-1, label="Seed (-1 = random)", precision=0, scale=3)
+                dice = gr.Button("🎲", scale=1, min_width=52)
+                batch = gr.Slider(1, 4, 1, step=1, label="Batch", scale=2)
+            with gr.Row():
+                btn = gr.Button("🚀 Generate", variant="primary", size="lg", scale=3)
+                reset = gr.Button("↺ Сброс", scale=1)
+            image = gr.Image(label="Результат", type="filepath", height=400,
+                             show_download_button=True, visible=False)
+            with gr.Accordion("📜 Лог", open=False):
+                log = gr.HTML(term_html("Ожидание первой генерации.", "CONSOLE"))
+            with gr.Accordion("🖼 Галерея", open=False):
+                gallery = gr.Gallery(label="Последние", columns=4, height=150, object_fit="cover")
 
         def do_refresh(f):
             names, msg = list_models(f, mtype)
-            first = names[0] if names else ""
-            return gr.update(choices=names, value=first or None), msg, preflight_html(f, first, mtype)
+            return gr.update(choices=names, value=(names or [None])[0]), msg
 
         def do_preset(p, ww, hh, s, c, sd, b):
             try:
                 nw, nh = (int(x) for x in p.split("×"))
             except Exception:
                 nw, nh = int(ww), int(hh)
-            return nw, nh, recipe_html(nw, nh, s, c, sd, b, mtype)
+            return nw, nh
 
         def do_dice(ww, hh, s, c, b):
-            sd = random.randint(0, 2**32 - 1)
-            return sd, recipe_html(ww, hh, s, c, sd, b, mtype)
+            return random.randint(0, 2**32 - 1)
 
         def do_reset(c):
             p, n, ww, hh, s, cf, sd = load_config_into_ui(c, mtype)
-            return p, n, ww, hh, s, cf, sd, 1, recipe_html(ww, hh, s, cf, sd, 1, mtype)
+            return p, n, ww, hh, s, cf, sd, 1
 
-        refresh.click(do_refresh, [folder], [model, status, preflight])
-        folder.submit(do_refresh, [folder], [model, status, preflight])
-        model.change(lambda f, m: preflight_html(f, m, mtype), [folder, model], [preflight])
+        refresh.click(do_refresh, [folder], [model, status])
+        folder.submit(do_refresh, [folder], [model, status])
         cfg.change(lambda c: load_config_into_ui(c, mtype), [cfg], [prompt, neg, w, h, steps, cfg_s, seed])
-        preset.change(do_preset, [preset, w, h, steps, cfg_s, seed, batch], [w, h, recipe])
-        dice.click(do_dice, [w, h, steps, cfg_s, batch], [seed, recipe])
-        reset.click(do_reset, [cfg], [prompt, neg, w, h, steps, cfg_s, seed, batch, recipe])
-        for comp in (w, h, steps, cfg_s, seed, batch):
-            comp.change(lambda ww, hh, s, c, sd, b: recipe_html(ww, hh, s, c, sd, b, mtype),
-                        [w, h, steps, cfg_s, seed, batch], [recipe])
+        preset.change(do_preset, [preset, w, h, steps, cfg_s, seed, batch], [w, h])
+        dice.click(do_dice, [w, h, steps, cfg_s, batch], [seed])
+        reset.click(do_reset, [cfg], [prompt, neg, w, h, steps, cfg_s, seed, batch])
         btn.click(generate, [folder, model, cfg, prompt, neg, w, h, steps, cfg_s, seed, batch],
-                  [image, gallery, log, vram_out, empty], concurrency_limit=1)
-        demo.load(do_refresh, [folder], [model, status, preflight])
+                  [image, gallery, log], concurrency_limit=1)
+        demo.load(do_refresh, [folder], [model, status])
         demo.load(lambda c: load_config_into_ui(c, mtype), [cfg], [prompt, neg, w, h, steps, cfg_s, seed])
 
 
@@ -636,10 +620,6 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Foundry") as demo:
         </div>
         <div class="ff-chips">{_gpu_chips}<span class="ff-badge cyan">FP8 GEMM</span><span class="ff-badge magenta">2× GPU</span></div>
       </div>""")
-    with gr.Row():
-        vram_out = gr.HTML(vram_html())
-        vram_btn = gr.Button("↻ VRAM", scale=0, min_width=88)
-    vram_btn.click(vram_html, None, [vram_out])
     build_gen_tab(demo, "flux2", "⚡ FLUX 2")
     build_gen_tab(demo, "krea2", "🚀 Krea2 Turbo")
     build_diag_tab(demo)
