@@ -159,6 +159,56 @@ class ImageSaver:
 
 ---
 
+---
+
+## Правила детекции (RULES)
+
+### Приоритеты
+
+| ID | Приоритет | Условие | Маркер |
+|----|-----------|---------|--------|
+| flux2 | 95 | `all=("double_stream_modulation_img.", "double_stream_modulation_txt.")` | Вынесенная модуляция потоков |
+| krea2 | 92 | `all=("txtfusion.", "last.modulation.")` | txtfusion + modulation |
+| flux | 70 | `all=("double_blocks.", "single_blocks.")` | Классическая FLUX.1 |
+| sdxl | 65 | `all=("input_blocks.", "output_blocks.", "middle_block.")` | SDXL |
+
+### Почему KREA2 раньше не определялся
+
+**Проблема:** старое правило требовало `mod.lin`, но в KREA2-чекпоинтах ключ `last.modulation.lin.weight`.
+
+```python
+# БЫЛО (не работало):
+dict(id="krea2", priority=90, all=("txtfusion.", "mod.lin"))
+
+# СТАЛО (работает):
+dict(id="krea2", priority=92, all=("txtfusion.", "last.modulation."))
+```
+
+**Результат тестирования:**
+
+| Сценарий | Результат |
+|----------|-----------|
+| KREA2 checkpoint (`txtfusion.` + `last.modulation.lin`) | **krea2** ✓ |
+| FLUX2 FP8 (BFL, `double_stream_modulation_img/txt`) | **flux2** ✓ |
+| FLUX.1 (dev, `double_blocks.` + `single_blocks.`) | **flux** ✓ |
+| FLUX2 diffusers (`double_stream_modulation_img.linear`) | **flux2** ✓ |
+
+FLUX.1 правило **не срабатывает** на KREA2 — у KREA2 `blocks.` а не `double_blocks.`/`single_blocks.`.
+
+### Имя файла больше не участвует в детекции
+
+```python
+# БЫЛО (model_detector.py):
+return mt or _detect_legacy(hdr, model_path.name.lower()) or "unknown"
+
+# СТАЛО:
+return mt or _detect_legacy(hdr, "") or "unknown"
+```
+
+Legacy fallback теперь использует только ключи, не имя файла.
+
+---
+
 ## Ключевые точки детекции
 
 | # | Модуль | Функция | Что делает |

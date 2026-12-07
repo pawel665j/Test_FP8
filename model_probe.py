@@ -77,9 +77,9 @@ def fingerprint(hdr: dict) -> Tuple[Set[str], Dict]:
 # ============================================================================
 
 RULES = [
-    # ---- FLUX.2 (double_stream_modulation_img — уникальный якорь) ----
+    # ---- FLUX.2 (double_stream_modulation_img/txt — вынесенная модуляция) ----
     dict(id="flux2", priority=95,
-         all=("double_stream_modulation_img.",),
+         all=("double_stream_modulation_img.", "double_stream_modulation_txt."),
          none=()),
 
     # ---- FLUX.3 (flux3_transformer — уникальный якорь) ----
@@ -87,9 +87,9 @@ RULES = [
          all=("flux3_transformer.",),
          none=()),
 
-    # ---- Krea2 (txtfusion + mod.lin — оба нужны) ----
-    dict(id="krea2", priority=90,
-         all=("txtfusion.", "mod.lin"),
+    # ---- Krea2 (txtfusion + last.modulation — оба нужны) ----
+    dict(id="krea2", priority=92,
+         all=("txtfusion.", "last.modulation."),
          none=()),
 
     # ---- SD3 (joint_blocks — уникален) ----
@@ -267,26 +267,19 @@ def detect_quant_from_header(hdr: dict) -> Optional[str]:
 # ============================================================================
 
 def _detect_legacy(hdr: dict, name_lower: str) -> Optional[str]:
-    """Legacy fallback: имя файла + простые сигнатуры ключей.
+    """Legacy fallback: простые сигнатуры ключей.
     
     Используется ТОЛЬКО если fingerprint не определил модель.
+    Имя файла НЕ используется для детекции — только ключи.
     
     Args:
         hdr: Заголовок safetensors
-        name_lower: Имя файла в нижнем регистре
+        name_lower: Имя файла (сохранено для совместимости, но не используется)
         
     Returns:
         ID модели или None
     """
-    # Уровень 1: имя файла (низкий приоритет, только fallback)
-    if "flux3" in name_lower:
-        return "flux3"
-    if "flux2" in name_lower:
-        return "flux2"
-    if "krea" in name_lower:
-        return "krea2"
-
-    # Уровень 2: простые сигнатуры (prefix match, не "in")
+    # Уровень 1: простые сигнатуры (prefix match, не "in")
     keys = list(hdr.keys())
     for pfx in PREFIXES:
         pfx_keys = [k[len(pfx):] for k in keys if k.startswith(pfx)]

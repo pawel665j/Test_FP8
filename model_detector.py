@@ -102,7 +102,8 @@ def detect_model_type(model_path) -> str:
         
         suffixes, shapes = fingerprint(hdr)
         mt = detect_from_fingerprint(suffixes, shapes)
-        return mt or _detect_legacy(hdr, model_path.name.lower()) or "unknown"
+        # Имя файла больше не участвует в детекции — только ключи
+        return mt or _detect_legacy(hdr, "") or "unknown"
     except Exception:
         return "unknown"
 
