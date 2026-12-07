@@ -244,33 +244,34 @@ def import_smoke_test(venv_python: str, verbose: bool = True) -> bool:
 
 
 def install_requirements(venv_python: str, requirements: list, backend: str, verbose: bool = True) -> bool:
-    """Точечная установка пакетов. torch/torchvision — отдельным проходом
-    только с PyTorch-индекса."""
+    """uv если есть (параллельные загрузки, в разы быстрее), иначе pip."""
     if not requirements:
         return True
-
+    import shutil
+    uv = shutil.which("uv")
     torch_reqs = [r for r in requirements if r.startswith(("torch==", "torchvision=="))]
     other_reqs = [r for r in requirements if r not in torch_reqs]
+
+    def _cmd(reqs, primary):
+        if uv:
+            cmd = [uv, "pip", "install", "--python", venv_python, *reqs]
+        else:
+            cmd = [venv_python, "-m", "pip", "install", *reqs]
+        if backend != "cpu":
+            cmd += ["--index-url" if primary else "--extra-index-url", PYTORCH_INDEX]
+        return cmd
+
     ok = True
-
     if torch_reqs:
-        cmd = [venv_python, "-m", "pip", "install", *torch_reqs]
-        if backend != "cpu":
-            cmd += ["--index-url", PYTORCH_INDEX]
         if verbose:
             from colors import info
-            info(f"pip install {' '.join(torch_reqs)}")
-        ok &= subprocess.run(cmd).returncode == 0
-
+            info(f"{'uv' if uv else 'pip'} install {' '.join(torch_reqs)}")
+        ok &= subprocess.run(_cmd(torch_reqs, True)).returncode == 0
     if other_reqs:
-        cmd = [venv_python, "-m", "pip", "install", *other_reqs]
-        if backend != "cpu":
-            cmd += ["--extra-index-url", PYTORCH_INDEX]
         if verbose:
             from colors import info
-            info(f"pip install {' '.join(other_reqs)}")
-        ok &= subprocess.run(cmd).returncode == 0
-
+            info(f"{'uv' if uv else 'pip'} install {' '.join(other_reqs)}")
+        ok &= subprocess.run(_cmd(other_reqs, False)).returncode == 0
     return ok
 
 

@@ -1,0 +1,208 @@
+{
+  "metadata": {},
+  "num_tensors": 201,
+  "blocks": {
+    "double_blocks": {
+      "count": 8,
+      "max_index": 7
+    },
+    "single_blocks": {
+      "count": 24,
+      "max_index": 23
+    }
+  },
+  "plain_keys": [
+    "double_stream_modulation_img.lin.weight",
+    "double_stream_modulation_txt.lin.weight",
+    "final_layer.adaLN_modulation.1.weight",
+    "final_layer.linear.weight",
+    "img_in.weight",
+    "single_stream_modulation.lin.weight",
+    "time_in.in_layer.weight",
+    "time_in.out_layer.weight",
+    "txt_in.weight"
+  ],
+  "suffix_shapes": {
+    "double_blocks.#.img_attn.norm.key_norm.scale": [
+      128
+    ],
+    "double_blocks.#.img_attn.norm.query_norm.scale": [
+      128
+    ],
+    "double_blocks.#.img_attn.proj.weight": [
+      4096,
+      4096
+    ],
+    "double_blocks.#.img_attn.qkv.weight": [
+      12288,
+      4096
+    ],
+    "double_blocks.#.img_mlp.0.weight": [
+      24576,
+      4096
+    ],
+    "double_blocks.#.img_mlp.2.weight": [
+      4096,
+      12288
+    ],
+    "double_blocks.#.txt_attn.norm.key_norm.scale": [
+      128
+    ],
+    "double_blocks.#.txt_attn.norm.query_norm.scale": [
+      128
+    ],
+    "double_blocks.#.txt_attn.proj.weight": [
+      4096,
+      4096
+    ],
+    "double_blocks.#.txt_attn.qkv.weight": [
+      12288,
+      4096
+    ],
+    "double_blocks.#.txt_mlp.0.weight": [
+      24576,
+      4096
+    ],
+    "double_blocks.#.txt_mlp.2.weight": [
+      4096,
+      12288
+    ],
+    "double_stream_modulation_img.lin.weight": [
+      24576,
+      4096
+    ],
+    "double_stream_modulation_txt.lin.weight": [
+      24576,
+      4096
+    ],
+    "final_layer.adaLN_modulation.1.weight": [
+      8192,
+      4096
+    ],
+    "final_layer.linear.weight": [
+      128,
+      4096
+    ],
+    "img_in.weight": [
+      4096,
+      128
+    ],
+    "single_blocks.#.linear1.weight": [
+      36864,
+      4096
+    ],
+    "single_blocks.#.linear2.weight": [
+      4096,
+      16384
+    ],
+    "single_blocks.#.norm.key_norm.scale": [
+      128
+    ],
+    "single_blocks.#.norm.query_norm.scale": [
+      128
+    ],
+    "single_stream_modulation.lin.weight": [
+      12288,
+      4096
+    ],
+    "time_in.in_layer.weight": [
+      4096,
+      256
+    ],
+    "time_in.out_layer.weight": [
+      4096,
+      4096
+    ],
+    "txt_in.weight": [
+      4096,
+      12288
+    ]
+  },
+  "suffix_dtypes": {
+    "double_blocks.#.img_attn.norm.key_norm.scale": {
+      "BF16": 8
+    },
+    "double_blocks.#.img_attn.norm.query_norm.scale": {
+      "BF16": 8
+    },
+    "double_blocks.#.img_attn.proj.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.img_attn.qkv.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.img_mlp.0.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.img_mlp.2.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_attn.norm.key_norm.scale": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_attn.norm.query_norm.scale": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_attn.proj.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_attn.qkv.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_mlp.0.weight": {
+      "BF16": 8
+    },
+    "double_blocks.#.txt_mlp.2.weight": {
+      "BF16": 8
+    },
+    "double_stream_modulation_img.lin.weight": {
+      "BF16": 1
+    },
+    "double_stream_modulation_txt.lin.weight": {
+      "BF16": 1
+    },
+    "final_layer.adaLN_modulation.1.weight": {
+      "BF16": 1
+    },
+    "final_layer.linear.weight": {
+      "BF16": 1
+    },
+    "img_in.weight": {
+      "BF16": 1
+    },
+    "single_blocks.#.linear1.weight": {
+      "BF16": 24
+    },
+    "single_blocks.#.linear2.weight": {
+      "BF16": 24
+    },
+    "single_blocks.#.norm.key_norm.scale": {
+      "BF16": 24
+    },
+    "single_blocks.#.norm.query_norm.scale": {
+      "BF16": 24
+    },
+    "single_stream_modulation.lin.weight": {
+      "BF16": 1
+    },
+    "time_in.in_layer.weight": {
+      "BF16": 1
+    },
+    "time_in.out_layer.weight": {
+      "BF16": 1
+    },
+    "txt_in.weight": {
+      "BF16": 1
+    }
+  },
+  "dtypes": {
+    "BF16": 201
+  },
+  "gb_by_dtype": {
+    "BF16": 16.91
+  },
+  "scale_keys": {},
+  "arch_sig": "105aabfcedc4",
+  "file": "flux-2-klein-9b.safetensors",
+  "meta_hints": {}
+}

@@ -1,0 +1,18 @@
+{
+  "file": "flux-2-klein-base-9b-fp8_bf16_v3.safetensors",
+  "format": "diffusers",
+  "metadata": {},
+  "scores": {
+    "FLUX.2-klein-9B": [
+      1.0,
+      1.0,
+      29
+    ],
+    "FLUX.2-klein-base-9B": [
+      1.0,
+      1.0,
+      29
+    ]
+  },
+  "verdict": "FLUX.2-klein-9B"
+}

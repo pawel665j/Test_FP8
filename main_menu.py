@@ -132,58 +132,50 @@ def scan_folder(folder: str, ext: str) -> list:
 
 
 def scan_models_for_menu(folder: str, verbose: bool = True) -> list:
-    """Сканирует папку и возвращает ТОЛЬКО FLUX 2 + KREA2 модели.
-    Возвращает список кортежей: (Path, model_type, entry).
-    Использует кэш по (path, mtime, size) чтобы не пересканировать.
-    verbose=False — для истории (без info вывода).
-    """
+    """Параллельный скан на 16 потоков (SSD). Кэш по сигнатуре файлов."""
     from model_detector import probe_file
-
+    from cpu_workers import get_probe_pool
     p = Path(folder)
     if not p.is_dir():
         return []
-
-    # Кэш: (folder, mtime, size) -> результат
+    safetensors = sorted(p.glob("*.safetensors"))
+    if not safetensors:
+        return []
+    cache_key = None
     try:
-        stat = p.stat()
-        cache_key = (str(p.resolve()), stat.st_mtime, stat.st_size)
+        sig = tuple((st.name, st.stat().st_mtime_ns, st.stat().st_size) for st in safetensors)
+        cache_key = (str(p.resolve()), hash(sig))
         if cache_key in _PROBE_CACHE:
             return _PROBE_CACHE[cache_key]
     except Exception:
         pass
 
-    safetensors = sorted(p.glob("*.safetensors"))
-    if not safetensors:
-        return []
-
-    filtered = []
-    skipped = 0
-    errors = 0
-    for st in safetensors:
+    def _one(st):
         try:
-            entry = probe_file(st, detect=True)
-            if _is_converter_cache(entry):
-                skipped += 1
-                continue
-            mt = entry.get("model_type", "")
-            if mt in ("flux2", "krea2"):
-                filtered.append((st, mt, entry))
-            else:
-                skipped += 1
+            return st, probe_file(st, detect=True)
         except Exception:
+            return st, None
+
+    probed = list(get_probe_pool().map(_one, safetensors))  # порядок сохраняется
+    filtered, skipped, errors = [], 0, 0
+    for st, entry in probed:
+        if entry is None:
             errors += 1
-
-    if verbose and skipped > 0:
+            continue
+        if _is_converter_cache(entry):
+            skipped += 1
+            continue
+        mt = entry.get("model_type", "")
+        if mt in ("flux2", "krea2"):
+            filtered.append((st, mt, entry))
+        else:
+            skipped += 1
+    if verbose and skipped:
         info(f"Skipped {skipped} non-FLUX2/KREA2 models")
-    if verbose and errors > 0:
+    if verbose and errors:
         info(f"Errors on {errors} files (skipped)")
-
-    # Сохраняем в кэш
-    try:
+    if cache_key is not None:
         _PROBE_CACHE[cache_key] = filtered
-    except Exception:
-        pass
-
     return filtered
 
 
@@ -525,29 +517,42 @@ def clear_model_cache():
 
 # ====== ЗАВИСИМОСТИ: аудит + авто-установка при первом запуске ======
 def _ensure_dependencies():
-    """Аудит ВСЕХ критичных пакетов в целевом venv.
-    Torch не трогается (уже совпал → early return).
-    Diffusers/transformers/bnb доустанавливаются точечно.
-    После установки — smoke-import проверка.
-    """
+    """Аудит со штампом: повторный старт пропускает субпроцесс, если пины не менялись."""
+    import hashlib
+    from main_utils import CRITICAL_PACKAGES, TORCH_VERSIONS
     venv_python = ensure_venv()
     if not venv_python:
         error("Не удалось создать .venv.")
         sys.exit(1)
-
     backend = detect_cuda_backend()
     info(f"GPU backend: {backend}")
 
-    # 1) Аудит ВСЕХ критичных пакетов в целевом venv
-    missing = audit_dependencies(venv_python, backend, verbose=True)
-    if missing:
-        if not install_dependencies(venv_python, backend):
-            error("Зависимости не приведены в порядок. Выход.")
-            sys.exit(1)
-    else:
-        success("  ✓ Все критичные пакеты совпадают с пинами.")
+    stamp_path = Path(__file__).parent / ".deps_ok.json"
+    payload = json.dumps({"backend": backend, "crit": CRITICAL_PACKAGES,
+                          "torch": TORCH_VERSIONS,
+                          "py": Path(venv_python).stat().st_mtime_ns}, sort_keys=True)
+    stamp = hashlib.sha256(payload.encode()).hexdigest()
+    need_audit = True
+    try:
+        if stamp_path.exists() and json.loads(stamp_path.read_text("utf-8")).get("stamp") == stamp:
+            need_audit = False
+            success("  ✓ Штамп зависимостей актуален — аудит пропущен")
+    except Exception:
+        pass
 
-    # 2) Если работаем НЕ в том venv — перезапуск в нём
+    if need_audit:
+        missing = audit_dependencies(venv_python, backend, verbose=True)
+        if missing:
+            if not install_dependencies(venv_python, backend):
+                error("Зависимости не приведены в порядок. Выход.")
+                sys.exit(1)
+        else:
+            success("  ✓ Все критичные пакеты совпадают с пинами.")
+        try:
+            stamp_path.write_text(json.dumps({"stamp": stamp}), "utf-8")
+        except Exception:
+            pass
+
     if Path(sys.executable).resolve() != Path(venv_python).resolve():
         warning(f"Перезапуск в {venv_python} ...")
         sys.exit(subprocess.run([venv_python, *sys.argv]).returncode)
@@ -558,6 +563,9 @@ def main():
     # ── Авто-установка зависимостей ──
     section("DEPENDENCY CHECK", "📦")
     _ensure_dependencies()
+
+    from cpu_workers import setup_cpu
+    setup_cpu()
 
     if not torch.cuda.is_available():
         error("CUDA не доступна. Выход.")

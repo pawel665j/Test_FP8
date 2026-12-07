@@ -13,6 +13,7 @@ torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
+from cpu_workers import configure
 
 
 class KreaGenerator:
@@ -32,6 +33,8 @@ class KreaGenerator:
         self._blackwell = None
 
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
+        self._converted_dir = self._models_dir / "_converted"
+        configure(self.cfg.get("performance", {}), str(self._models_dir))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
 
@@ -39,7 +42,6 @@ class KreaGenerator:
         components_dir = Path(self.cfg.get("model", {}).get("components_dir", "S:/test/models"))
         name = "Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"
         self._is_turbo = True  # fallback
-        self._repo = str(components_dir / name)
         try:
             from safetensors import safe_open
             with safe_open(str(self.model_path), framework="pt") as f:
@@ -47,18 +49,23 @@ class KreaGenerator:
             flag = md.get("krea2_is_distilled") or md.get("is_distilled")
             if flag is not None:
                 self._is_turbo = str(flag).lower() != "false"
-                self._repo = str(components_dir / ("Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"))
-                info(f"is_distilled={self._is_turbo} (источник: metadata)")
-            else:
-                n = self._model_filename.lower()
-                self._is_turbo = not ("raw" in n or "base" in n)
-                self._repo = str(components_dir / ("Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"))
-                info(f"is_distilled={self._is_turbo} (источник: имя файла)")
         except Exception:
-            n = self._model_filename.lower()
-            self._is_turbo = not ("raw" in n or "base" in n)
-            self._repo = str(components_dir / ("Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"))
-            info(f"is_distilled={self._is_turbo} (источник: имя файла, fallback)")
+            pass
+        # Определяем имя по метаданным или имени файла
+        if not ("raw" in self._model_filename.lower() or "base" in self._model_filename.lower()):
+            self._is_turbo = True
+        _name = "Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"
+        # Приоритет: локальная папка > HF-кэш
+        self._repo = f"CalamitousFelicitousness/{_name}"
+        for _cand in (components_dir.parent / _name,  # S:\test\models\Krea-2-...
+                      components_dir / _name,         # S:\test\models\Krea-2-...
+                      self._models_dir.parent / _name):
+            if (_cand / "model_index.json").exists() or (_cand / "transformer" / "config.json").exists():
+                self._repo = str(_cand)
+                info(f"is_distilled={self._is_turbo} (источник: локальная папка {self._repo})")
+                break
+        else:
+            info(f"is_distilled={self._is_turbo} (источник: HF-кэш {self._repo})")
 
     def _init_blackwell(self, gpu_id: int):
         self._blackwell = BlackwellOptimizer(f"cuda:{gpu_id}")
