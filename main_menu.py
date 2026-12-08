@@ -157,13 +157,6 @@ def get_session_path():
 
 
 # ====== УТИЛИТЫ ======
-def scan_folder(folder: str, ext: str) -> list:
-    p = Path(folder)
-    if not p.is_dir():
-        return []
-    return sorted(list(p.glob(ext)))
-
-
 def scan_models_for_menu(folder: str, verbose: bool = True) -> list:
     """Параллельный скан на 16 потоков (SSD). Кэш по сигнатуре файлов."""
     from model_detector import probe_file
@@ -260,56 +253,6 @@ def print_system_status():
 
 
 # ====== ОБЩИЙ ГЕНЕРАТОР КОНФИГА ======
-def make_config_template(model_path: Path, detector_type: str) -> dict:
-    """Создаёт шаблон конфига для FLUX2 или KREA2.
-    Значения соответствуют фактическим параметрам генератора.
-    """
-    from config_defaults import preset_for
-    pr = preset_for(detector_type, model_path.name)
-    known = detector_type in ("flux2", "krea2")
-    return {
-        "_comment": f"{detector_type} — авто-шаблон из main_menu",
-        "devices": {"generation": "cuda:0", "upscale": "cuda:0"},
-        "model": {
-            "models_dir": str(model_path.parent),
-            "model_filename": model_path.name,
-            "torch_dtype": "bfloat16",
-            "force_fp32": False,
-            "use_safetensors": True,
-            "add_watermark": False,
-        },
-        "generation": {
-            "prompt": DEFAULT_PROMPTS.get(detector_type, ""),
-            "negative_prompt": "",
-            "width": pr["width"],
-            "height": pr["height"],
-            "num_steps": pr["num_steps"],
-            "guidance_scale": pr["guidance_scale"],
-            "num_images": 1,
-            "seed": None,
-        },
-        "scheduler": {
-            "type": "FlowMatchEulerDiscreteScheduler" if known else "DPMSolverMultistepScheduler",
-            "use_karras_sigmas": not known,
-            "use_dynamic_shifting": known,
-        },
-        "output": {"output_dir": f"S:/test/output/{detector_type}", "format": "PNG", "quality": 100},
-        "performance": {
-            "enable_xformers": False,
-            "enable_vae_slicing": True,
-            "enable_vae_tiling": False,
-            "enable_attention_slicing": False,
-            "enable_cpu_offload": False,
-            "enable_model_cpu_offload": False,
-        },
-        "presets_file": "",
-        "upscale": {"enabled": False, "scale": 2, "type": "model", "tile_pad": 128,
-                    "parallel": True, "denoise_strength": 0.32, "num_steps": 24,
-                    "guidance_scale": 5.5, "tile_width": 512, "tile_height": 768,
-                    "offload_mode": "none", "enable_xformers": False},
-    }
-
-
 def ask_line(prompt: str = "") -> str:
     """Безопасный ввод строки: EOF/KeyboardInterrupt → пустая."""
     try:
@@ -558,11 +501,6 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
             )
             success("Записано в конфиг (кавычки экранированы автоматически)")
         print_params(params, src)
-
-
-# ====== ЗАГЛУШКИ ======
-def stub_mode(name: str):
-    print(f"\n[!] Режим '{name}' в разработке.")
 
 
 # ====== СИСТЕМА ======
