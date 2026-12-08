@@ -450,6 +450,10 @@ def t5_load(model: Path, repo: str, dev):
                       f"bf16={t_ref:.2f} fp8={t_fp8:.2f}")
                 if len(real) >= 8: break
 
+    # очистить тензоры W8A8-бенча до park/restore
+    del x, ref, got, x8, sa
+    torch.cuda.empty_cache()
+
     # park/restore: хранилище обязано остаться fp8
     tp = time.perf_counter(); net.to("cpu"); torch.cuda.synchronize()
     park_s = time.perf_counter() - tp
