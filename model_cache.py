@@ -9,11 +9,16 @@ TE (Qwen3 NF4) is NEVER parked — it lives on GPU1 permanently.
 from __future__ import annotations
 
 import gc
+import threading
 import torch
 from pathlib import Path
 
 _CACHE: dict = {}
 _ORDER: list = []
+
+# ── Loader cache (SD/SDXL ModelLoader) — вынесен из run.py ──
+_LOADER_CACHE: dict = {}
+_LOADER_LOCK = threading.Lock()
 
 
 def key_for(model_path, repo: str) -> str:

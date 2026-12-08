@@ -22,7 +22,7 @@ logging.getLogger("torch.utils.flop_counter").setLevel(logging.ERROR)
 logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 
-from run import _LOADER_CACHE
+from model_cache import _LOADER_CACHE
 from config_loader import load_config, CONFIGS_DIR
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
@@ -567,7 +567,7 @@ def stub_mode(name: str):
 
 # ====== СИСТЕМА ======
 def clear_model_cache():
-    from run import _LOADER_CACHE
+    from model_cache import _LOADER_CACHE
     count = len(_LOADER_CACHE)
     for key, loader in list(_LOADER_CACHE.items()):
         try:
