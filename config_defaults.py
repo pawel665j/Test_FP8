@@ -137,10 +137,6 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
             "enable_model_cpu_offload": False,   # ручная раскладка по 2 GPU
         },
         "presets_file": "",
-        "upscale": {"enabled": False, "scale": 2, "type": "model", "tile_pad": 128,
-                    "parallel": True, "denoise_strength": 0.32, "num_steps": 24,
-                    "guidance_scale": 5.5, "tile_width": 512, "tile_height": 768,
-                    "offload_mode": "none", "enable_xformers": False},
     }
 
 

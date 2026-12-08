@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import torch
 
-from config_loader import load_config, get_upscale_config, get_device_config
+from config_loader import load_config, get_device_config
 
 
 class AppConfig:
@@ -31,7 +31,6 @@ class AppConfig:
         
         # Нормализованные параметры
         self.device_config = get_device_config(self.raw_config)
-        self.upscale_config = get_upscale_config(self.raw_config)
         
         # Параметры модели
         self.model_path = self._get_model_path()
@@ -96,10 +95,6 @@ class AppConfig:
         if "safety" in self.raw_config:
             return self.config_path
         return None
-    
-    def get_upscale_params(self) -> Dict[str, Any]:
-        """Возвращает словарь параметров апскейла для передачи в UpscaleManager."""
-        return self.upscale_config.copy()
     
     def get_generation_params(self) -> Dict[str, Any]:
         """Возвращает словарь параметров генерации."""

@@ -100,73 +100,13 @@ def get_vae_dtype(config: dict[str, Any]):
         raise ValueError(f"Unsupported vae_dtype: {vae_dtype_str}")
 
 
-def _migrate_upscale_settings(config: dict[str, Any]) -> dict[str, Any]:
-    """
-    Мигрирует настройки апскейла из раздела 'output' в отдельный раздел 'upscale'.
-    Поддерживает обратную совместимость со старыми конфигами.
-    """
-    out_cfg = config.get("output", {})
-    upscale_cfg = config.get("upscale", {})
-    
-    # Если upscale уже отдельный раздел и не пустой — ничего не делаем
-    if upscale_cfg and any(k in upscale_cfg for k in ("enabled", "scale", "device", "type")):
-        return config
-    
-    # Миграция из output (обратная совместимость)
-    migrated = False
-    if any(k.startswith("upscale") for k in out_cfg.keys()):
-        config["upscale"] = {
-            "enabled": out_cfg.get("upscale", False),
-            "scale": out_cfg.get("upscale_scale", 4),
-            "device": out_cfg.get("upscale_device", "cuda:0"),
-            "tile": out_cfg.get("upscale_tile", 1344),
-            "tile_pad": out_cfg.get("upscale_tile_pad", 10),
-            "parallel": out_cfg.get("upscale_parallel", True),
-            "type": out_cfg.get("upscale_type", "realesrgan")  # "realesrgan" или "model"
-        }
-        migrated = True
-        # Удаляем старые ключи из output
-        for key in list(out_cfg.keys()):
-            if key.startswith("upscale"):
-                del out_cfg[key]
-    
-    return config
-
-
 def get_device_config(config: dict[str, Any]) -> dict[str, str]:
     """
     Возвращает конфиг устройств из раздела 'devices'.
     """
     devices = config.get("devices", {})
     return {
-        "generation": devices.get("generation", "cuda:0"),
-        "upscale": devices.get("upscale", "cuda:1")
-    }
-
-
-def get_upscale_config(config: dict[str, Any]) -> dict[str, Any]:
-    """
-    Возвращает нормализованный конфиг апскейла.
-    Поддерживает как новый раздел 'upscale', так и старые ключи в 'output'.
-    """
-    config = _migrate_upscale_settings(config)
-    
-    upscale = config.get("upscale", {})
-    devices = config.get("devices", {})
-    
-    return {
-        "enabled": upscale.get("enabled", False),
-        "scale": upscale.get("scale", 4),
-        "device": devices.get("upscale", upscale.get("device", "cuda:0")),
-        "tile": upscale.get("tile", 1344),
-        "tile_width": upscale.get("tile_width", upscale.get("tile", 1344)),
-        "tile_height": upscale.get("tile_height", upscale.get("tile", 1344)),
-        "tile_pad": upscale.get("tile_pad", 10),
-        "parallel": upscale.get("parallel", True),
-        "type": upscale.get("type", "realesrgan"),  # "realesrgan" или "model"
-        "denoise_strength": upscale.get("denoise_strength", 0.35),
-        "num_steps": upscale.get("num_steps", 20),
-        "guidance_scale": upscale.get("guidance_scale", 5.5)
+        "generation": devices.get("generation", "cuda:0")
     }
 
 

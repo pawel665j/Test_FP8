@@ -6,23 +6,19 @@ Supports offload mode (UNet+TE to RAM, VAE in GPU).
 
 import time
 import random
-import multiprocessing
-import subprocess
-import sys
 from pathlib import Path
 from typing import Optional, Union, List
 
 import torch
-from PIL import Image
 from diffusers.pipelines.stable_diffusion.pipeline_stable_diffusion import StableDiffusionPipeline
 from diffusers.pipelines.stable_diffusion_xl.pipeline_stable_diffusion_xl import StableDiffusionXLPipeline
 
 from prompt.processor import PromptProcessor
 from model_loader import ModelLoader
 from saves import ImageSaver
-from upscale_manager import UpscaleManager
+
 from monitor import SystemMonitor
-from colors import section, info, warning, success, timing, vram_info, cpu_info, ram_info, file_saved, separator, Colors
+from colors import section, info, success, timing, vram_info, cpu_info, ram_info, file_saved, separator, Colors
 
 
 class ImageGenerator:
@@ -45,45 +41,20 @@ class ImageGenerator:
         self.is_sdxl = is_sdxl
         self.model_loader = model_loader
         self.offload_after_generation = offload_after_generation
-        
+
         out_cfg = output_config or {}
         fmt = out_cfg.get("format", "JPEG").upper()
         quality = out_cfg.get("quality", 95)
-        
+
         self.saver = ImageSaver(
             output_dir=output_dir,
             fmt=fmt,
             quality=quality
         )
-        
-        # Настройки апскейла из конфига
-        up_cfg = upscale_config or {}
-        self.upscale_enabled = up_cfg.get("enabled", False)
-        self.upscale_scale = up_cfg.get("scale", 4)
-        self.upscale_device = up_cfg.get("device", "cuda:0")
-        self.upscale_tile = up_cfg.get("tile", 0)
-        self.upscale_tile_width = up_cfg.get("tile_width", 0)
-        self.upscale_tile_height = up_cfg.get("tile_height", 0)
-        if self.upscale_tile == 0:
-            if self.upscale_tile_width > 0 and self.upscale_tile_height > 0:
-                self.upscale_tile = min(self.upscale_tile_width, self.upscale_tile_height)
-            elif self.upscale_tile_width > 0:
-                self.upscale_tile = self.upscale_tile_width
-            elif self.upscale_tile_height > 0:
-                self.upscale_tile = self.upscale_tile_height
-            else:
-                self.upscale_tile = 1344
-        self.upscale_tile_pad = up_cfg.get("tile_pad", 10)
-        self.upscale_type = up_cfg.get("type", "realesrgan")
-        self.upscale_denoise = up_cfg.get("denoise_strength", 0.35)
-        self.upscale_steps = up_cfg.get("num_steps", 20)
-        self.upscale_guidance = up_cfg.get("guidance_scale", 5.5)
-        self.config_path = config_path
-        
+
         self.generated_files: List[str] = []
         self.seeds: List[int] = []
         self._peak_vram: float = 0.0
-        self.upscale_manager: Optional[UpscaleManager] = None
         self.current_prompt_data = None
         self._monitor = None
     
@@ -150,32 +121,10 @@ class ImageGenerator:
         
         total_gen_start = time.time()
         self._peak_vram = 0.0
-        self.current_prompt_data = prompt_data  # сохраняем для апскейла
+        self.current_prompt_data = prompt_data
         
         if self.model_loader is not None:
             self._monitor = SystemMonitor(self.model_loader.device)
-        
-        # Create upscale manager if enabled (unchanged)
-        if self.upscale_enabled:
-            upscale_cfg = {
-                "enabled": self.upscale_enabled,
-                "scale": self.upscale_scale,
-                "type": self.upscale_type,
-                "device": self.upscale_device,
-                "tile": self.upscale_tile,
-                "tile_width": self.upscale_tile_width,
-                "tile_height": self.upscale_tile_height,
-                "tile_pad": self.upscale_tile_pad,
-                "denoise_strength": self.upscale_denoise,
-                "num_steps": self.upscale_steps,
-                "guidance_scale": self.upscale_guidance,
-                "config_path": self.config_path,
-                "is_sdxl": self.is_sdxl
-            }
-            from config_loader import load_config
-            upscale_cfg["raw_config"] = load_config(self.config_path)
-            self.upscale_manager = UpscaleManager(upscale_cfg)
-        
         print(f"\n>> Queue: {num_images} image(s) | Resolution: {width}x{height} | Steps: {num_steps}")
         separator()
         
@@ -287,17 +236,6 @@ class ImageGenerator:
                     if vram['available']:
                         vram_info(vram['allocated_gb'], vram['total_gb'])
                 
-                # Upscale queue
-                if self.upscale_enabled and self.upscale_manager:
-                    self.upscale_manager.enqueue(
-                        str(output_path),
-                        model_name,
-                        current_seed,
-                        model_path=str(self.model_loader.model_path) if self.model_loader else "",
-                        config_path=self.config_path,
-                        prompt_data=self.current_prompt_data   # передаём
-                    )
-                
                 if num_images > 1 and i < num_images:
                     torch.cuda.empty_cache()
                     torch.cuda.synchronize()
@@ -315,9 +253,7 @@ class ImageGenerator:
         finally:
             if self.model_loader is not None and self.offload_after_generation:
                 self.model_loader.offload_to_ram(keep_vae_on_gpu=False)
-            if self.upscale_manager:
-                self.upscale_manager.shutdown()
-        
+
         total_time = time.time() - total_gen_start
         peak_for_summary = max(0.0, current_vram_peak if 'current_vram_peak' in locals() else 0.0)
         self._print_summary(total_time, num_images, model_name, width, height, num_steps, guidance_scale, peak_for_summary)
@@ -359,7 +295,4 @@ class ImageGenerator:
         print(f"{Colors.BOLD}{Colors.BG_GREEN}{Colors.BLACK}║{Colors.RESET} {Colors.BOLD}{Colors.BG_GREEN}{Colors.BLACK}  ✅ ALL DONE!  {Colors.RESET}{Colors.BOLD}{Colors.BG_GREEN}{Colors.BLACK}║{Colors.RESET}")
         print(f"{Colors.BOLD}{Colors.BG_GREEN}{Colors.BLACK}╚══════════════════════════════════════════════════╝{Colors.RESET}")
     
-    def wait_for_upscale(self):
-        """Дожидается завершения всех апскейлов в очереди."""
-        if self.upscale_manager:
-            self.upscale_manager.wait_for_completion()
+
