@@ -22,7 +22,7 @@ logging.getLogger("torch.utils.flop_counter").setLevel(logging.ERROR)
 logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 
-from run import start_worker, _LOADER_CACHE
+from run import _LOADER_CACHE
 from config_loader import load_config, CONFIGS_DIR
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
