@@ -452,6 +452,7 @@ def t5_load(model: Path, repo: str, dev):
 
     # очистить тензоры W8A8-бенча до park/restore
     del x, ref, got, x8, sa
+    del live                      # отпустить старые CUDA-тензоры
     torch.cuda.empty_cache()
 
     # park/restore: хранилище обязано остаться fp8
@@ -464,7 +465,7 @@ def t5_load(model: Path, repo: str, dev):
     print(f"  park→RAM {park_s:.1f}s, restore→GPU {rest_s:.1f}s, dtypes={dict(dt_after)}")
     assert "torch.float8_e4m3fn" in dt_after, "хранилище апкастнулось!"
 
-    del net, live
+    del net
     torch.cuda.empty_cache()
     return {"load_s": round(load_s, 1), "storage_gib": round(storage, 3),
             "peak_vram_gib": round(peak, 3), "scaled": n_scaled, "naked": n_naked,
