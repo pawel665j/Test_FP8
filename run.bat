@@ -2,7 +2,7 @@
 set "PYTHONIOENCODING=utf-8"
 set "XFORMERS_DISABLE_TRITON=1"
 
-cd /d "S:\test"
+cd /d "%~dp0"
 
 echo.
 echo ========================================

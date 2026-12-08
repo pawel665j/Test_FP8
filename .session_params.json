@@ -1,11 +1,11 @@
 {
   "flux-2-klein-base-9b-fp8.safetensors": {
-    "prompt": "красивый красный авто в стиле киберпанк, гротеск, стиль художников джордано бруно",
+    "prompt": "A masterful graphite pencil portrait on heavily textured cold-press watercolor paper, drawn with fine hatching and expressive smudging. A beautiful young woman with messy, voluminous blonde waves, not perfectly styled, with stray hairs framing her face. She has a natural, slightly asymmetrical smile, showing a full set of human teeth. Two sharp, elongated canine teeth extend naturally from her upper gum line, resting lightly against her lower lip. The fangs are integrated into her jaw, looking like a genetic trait rather than costume prosthetics. Her eyes are warm brown, crinkled at the corners from a genuine smile. She wears a simple v-neck sweater and a delicate pendant necklace. The lighting is soft and uneven, casting gentle shadows that highlight the texture of her skin and the sharp points of the fangs. The background is a rough white paper texture with visible graphite smudges and eraser marks. Style of a realistic academic pencil drawing, fine cross-hatching, deep shadows, sharp focus on the mouth and eyes, 8k resolution, highly detailed, alive, slightly eerie but beautiful, masterpiece.",
     "negative_prompt": "",
-    "width": 1024,
-    "height": 1408,
-    "num_steps": 36,
-    "guidance_scale": 4.0,
+    "width": 896,
+    "height": 1344,
+    "num_steps": 28,
+    "guidance_scale": 2.4,
     "seed": null,
     "num_images": 1
   },
