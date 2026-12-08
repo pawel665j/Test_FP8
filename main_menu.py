@@ -350,8 +350,38 @@ def ask_choice(prompt: str, allowed: set) -> str:
             warning(f"Неверный ввод: {choice!r}. Нужно 0 или 1.")
 
 
-def edit_params(params: dict, src: dict):
-    """Редактирование параметров: p=прмпт, g=CFG, s=шаги, e=seed, n=негатив."""
+def pick_size(params: dict, src: dict, model_type: str = "flux2"):
+    """Размер: пресеты SIZES или свой ШxВ. Единый пикер для всего меню."""
+    import re
+    step = 32 if model_type == "flux2" else 16
+    print(f"\n  Размер (сейчас {params['width']}x{params['height']}):")
+    for i, (name, w, h) in enumerate(SIZES):
+        print(f"    {i} - {name}")
+    print("    ШxВ — свой размер (например 1152x896) · Enter — оставить")
+    s = ask_line("  > ")
+    if not s:
+        return
+    if s.isdigit() and int(s) < len(SIZES):
+        w, h = SIZES[int(s)][1], SIZES[int(s)][2]
+    else:
+        m = re.fullmatch(r"(\d{3,4})\s*[xх×*]\s*(\d{3,4})", s.lower())
+        if not m:
+            warning("Введи номер пресета или ШxВ, например 1024x1536")
+            return
+        w0, h0 = int(m.group(1)), int(m.group(2))
+        w = max(256, min(2048, round(w0 / step) * step))
+        h = max(256, min(2048, round(h0 / step) * step))
+        if (w, h) != (w0, h0):
+            info(f"Округлено до кратного {step}: {w0}x{h0} → {w}x{h}")
+        if w * h > 1_500_000:
+            warning(f"{w}x{h} = {w*h/1e6:.1f} Мп — риск OOM на 16 ГБ (пресеты ≤1.4 Мп)")
+    params["width"], params["height"] = w, h
+    src["width"] = src["height"] = "session"
+    success(f"Размер: {w}x{h}")
+
+
+def edit_params(params: dict, src: dict, model_type: str = "flux2"):
+    """Редактирование параметров: p=промпт, g=CFG, s=шаги, e=seed, n=негатив, r=размер."""
     from colors import info
     while True:
         print("\n  Редактирование:")
@@ -361,6 +391,7 @@ def edit_params(params: dict, src: dict):
         print(f"    s - steps: {params['num_steps']}")
         print(f"    e - seed: {params['seed']}")
         print(f"    i - num_images: {params['num_images']}")
+        print(f"    r - размер: {params['width']}x{params['height']}")
         print("    0 - готово")
         c = ask_line("  > ").lower()
         if c == "0":
@@ -393,6 +424,8 @@ def edit_params(params: dict, src: dict):
                 src["num_images"] = "session"
             except ValueError:
                 warning("Не число")
+        elif c == "r":
+            pick_size(params, src, model_type)
         else:
             warning("Неизвестная команда")
 
@@ -408,7 +441,7 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
         default_steps: шаги по умолчанию (20 для FLUX2, 8 для KREA2)
         default_cfg: guidance_scale по умолчанию (3.5 для FLUX2, 0.0 для KREA2)
     """
-    section(f"{model_type} MODE", "⚡")
+    section(f"{model_type} · ШАГ 1/3 — МОДЕЛЬ", "⚡")
 
     # 1. Выбор модели из найденных
     models = scan_models_for_menu(str(SESSION_MODEL_DIR))
@@ -446,6 +479,7 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
             json.dump(template, f, indent=2, ensure_ascii=False)
         configs = [default_cfg_path]
 
+    section("ШАГ 2/3 — КОНФИГ", "📄")
     info("Available configs:")
     for i, cfg in enumerate(configs):
         print(f"    {i} - {cfg.name}")
@@ -492,8 +526,8 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     if variant_name in ("distilled", "turbo"):
         info("Дистиллированная модель: негатив не применяется (один проход, CFG нет)")
 
-    if ask_line("  Enter — генерация · e — параметры: ").lower() == "e":
-        edit_params(params, src)
+    if ask_line("  Enter — генерация · e — параметры (вкл. размер): ").lower() == "e":
+        edit_params(params, src, detector_type)
         print_params(params, src)
 
     gen = model_cache.get(generator_class, app_config, model_path, repo)
@@ -510,16 +544,13 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
         print("\n  Enter — повтор · e — параметры · r — размер · w — в конфиг · 0 — выход")
         c = ask_line("  > ").lower()
         if c == "0":
+            session_store.save(model_path.name, params)
             success("Возврат в главное меню (generator остаётся в кэше).")
             break
         elif c == "r":
-            for i, (name, w, h) in enumerate(SIZES):
-                print(f"    {i} - {name}")
-            i = ask_int("  Размер: ", 0, len(SIZES) - 1)
-            params["width"], params["height"] = SIZES[i][1], SIZES[i][2]
-            src["width"] = src["height"] = "session"
+            pick_size(params, src, detector_type)
         elif c == "e":
-            edit_params(params, src)
+            edit_params(params, src, detector_type)
         elif c == "w":
             app_config.raw_config["generation"].update(params)
             Path(config_path).write_text(
