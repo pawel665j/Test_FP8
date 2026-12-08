@@ -307,6 +307,11 @@ def t5_load(model: Path, repo: str, dev):
                if k != "__metadata__" and not k.endswith(W_SCALE + A_SCALE))
     import gc
     gc.collect(); torch.cuda.empty_cache()
+    # прогреть FP8-кернелы ДО замера бюджета
+    _a = torch.zeros(64, 64, device=dev, dtype=torch.bfloat16).to(torch.float8_e4m3fn)
+    _s = torch.ones(1, device=dev)
+    torch._scaled_mm(_a, _a.t(), scale_a=_s, scale_b=_s, out_dtype=torch.bfloat16)
+    del _a, _s; torch.cuda.empty_cache()
     free, _ = torch.cuda.mem_get_info(dev)
     total = torch.cuda.get_device_properties(dev).total_memory / 1024**3
     mine = torch.cuda.memory_reserved(dev) / 1024**3
@@ -448,6 +453,7 @@ def t5_load(model: Path, repo: str, dev):
     # park/restore: хранилище обязано остаться fp8
     tp = time.perf_counter(); net.to("cpu"); torch.cuda.synchronize()
     park_s = time.perf_counter() - tp
+    torch.cuda.empty_cache()  # ОБЯЗАТЕЛЬНО до restore
     tr = time.perf_counter(); net.to(dev); torch.cuda.synchronize()
     rest_s = time.perf_counter() - tr
     dt_after = Counter(str(p.dtype) for p in net.parameters())
