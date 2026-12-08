@@ -305,14 +305,14 @@ def t5_load(model: Path, repo: str, dev):
     need = sum(math.prod(v["shape"]) * BYTES.get(v["dtype"], 2)
                for k, v in h.items()
                if k != "__metadata__" and not k.endswith(W_SCALE + A_SCALE))
+    import gc
+    gc.collect(); torch.cuda.empty_cache()
     free, _ = torch.cuda.mem_get_info(dev)
-    mine = torch.cuda.memory_allocated(dev) / 1024**3
-    print(f"  нужно {need/1024**3:.2f} GiB, свободно {free/1024**3:.2f} GiB")
-    print(f"  чужое на GPU{torch.device(dev).index}: "
-          f"{(p_total := torch.cuda.get_device_properties(dev).total_memory/1024**3) - free/1024**3 - mine:.2f} GiB")
-    assert need + 1.2 < free / 1024**3, (
-        f"нужно {need/1024**3:.2f} + 1.2 reserve, свободно {free/1024**3:.2f} GiB. "
-        f"Освободи GPU0 (nvidia-smi покажет процесс).")
+    total = torch.cuda.get_device_properties(dev).total_memory / 1024**3
+    mine = torch.cuda.memory_reserved(dev) / 1024**3
+    print(f"  нужно {need/1024**3:.2f} GiB | свободно {free/1024**3:.2f} | "
+          f"наш кэш {mine:.2f} | чужое {total - free/1024**3 - mine:.2f} GiB")
+    assert need/1024**3 + 1.2 < free/1024**3, "реально не влезет"
 
     cfg = Krea2Transformer2DModel.load_config(repo, subfolder="transformer")
     torch.cuda.reset_peak_memory_stats(dev)
@@ -322,6 +322,7 @@ def t5_load(model: Path, repo: str, dev):
     exp = dict(net.state_dict())
     n_scaled = n_naked = n_plain = n_hook = 0
     changed = set()
+    reshaped = 0
 
     with safe_open(str(model), framework="pt") as f:
         raw = list(f.keys())
@@ -330,6 +331,12 @@ def t5_load(model: Path, repo: str, dev):
             old = km.get(key)
             if old is None: continue
             t = f.get_tensor(old)
+            want = tuple(exp[key].shape)
+            if tuple(t.shape) != want:
+                assert t.numel() == math.prod(want), \
+                    f"{key}: {tuple(t.shape)} vs {want} — это НЕ reshape, стоп"
+                t = t.reshape(want)
+                reshaped += 1
             scale = None
             if key.endswith(".weight") and t.dtype in LOW:
                 for s in W_SCALE:
@@ -396,7 +403,7 @@ def t5_load(model: Path, repo: str, dev):
                  if p.device.type == "meta"]
     print(f"  загрузка {load_s:.1f}s  storage={storage:.2f} GiB  peak VRAM={peak:.2f} GiB")
     print(f"  scaled={n_scaled} naked={n_naked} plain={n_plain} hook-fallback={n_hook}")
-    print(f"  bit-exact проверено: {checked}   meta-остатки: {len(meta_left)}")
+    print(f"  bit-exact проверено: {checked}   meta-остатки: {len(meta_left)}   reshape: {reshaped}")
     if meta_left: print(f"  [!] {meta_left[:6]}")
     assert not meta_left, "meta-тензоры без данных"
 
@@ -413,6 +420,31 @@ def t5_load(model: Path, repo: str, dev):
                 if smoke >= 24: break
     print(f"  форвард-смоук: {smoke} слоёв, все finite, dtype bf16")
 
+    # W8A8 на РЕАЛЬНЫХ весах
+    real = []
+    with torch.inference_mode():
+        for name, m in net.named_modules():
+            if type(m) is torch.nn.Linear and m.weight.dtype in FP8 and m._k2_scale is not None:
+                M = 4096
+                x = torch.randn(1, M, m.in_features, device=dev, dtype=torch.bfloat16)
+                ref = F.linear(x, m.weight.to(torch.bfloat16) * m._k2_scale.to(torch.bfloat16))
+                sa = (x.abs().amax().float()/E4M3_MAX).clamp_min(1e-12).reshape(1)
+                x8 = (x*(1.0/sa).to(x.dtype)).clamp(-E4M3_MAX, E4M3_MAX).to(torch.float8_e4m3fn)
+                got = torch._scaled_mm(x8.view(M, -1), m.weight.t(), scale_a=sa,
+                                       scale_b=m._k2_scale.reshape(1),
+                                       out_dtype=torch.bfloat16).view(1, M, -1)
+                rel = ((got-ref).float().norm()/ref.float().norm()).item()*100
+                t_ref = bench(lambda: F.linear(x, m.weight.to(torch.bfloat16)*m._k2_scale.to(torch.bfloat16)))
+                t_fp8 = bench(lambda: torch._scaled_mm(x8.view(M,-1), m.weight.t(), scale_a=sa,
+                                                       scale_b=m._k2_scale.reshape(1),
+                                                       out_dtype=torch.bfloat16))
+                real.append({"layer": name, "N": m.out_features,
+                             "rel_err_pct": round(rel, 2),
+                             "bf16_ms": round(t_ref, 2), "fp8_ms": round(t_fp8, 2)})
+                print(f"  {name[-42:]:42s} N={m.out_features:5d} err={rel:5.2f}% "
+                      f"bf16={t_ref:.2f} fp8={t_fp8:.2f}")
+                if len(real) >= 8: break
+
     # park/restore: хранилище обязано остаться fp8
     tp = time.perf_counter(); net.to("cpu"); torch.cuda.synchronize()
     park_s = time.perf_counter() - tp
@@ -428,7 +460,8 @@ def t5_load(model: Path, repo: str, dev):
             "peak_vram_gib": round(peak, 3), "scaled": n_scaled, "naked": n_naked,
             "plain": n_plain, "hook_fallback": n_hook, "bitexact": checked,
             "smoke_layers": smoke, "park_s": round(park_s, 2),
-            "restore_s": round(rest_s, 2), "dtypes_after": dict(dt_after)}
+            "restore_s": round(rest_s, 2), "dtypes_after": dict(dt_after),
+            "reshaped": reshaped, "w8a8_real": real}
 
 
 def _assign(net, key, tensor):
