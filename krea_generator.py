@@ -15,6 +15,8 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from cpu_workers import configure
+from krea2_fp8_native import (load_krea2_native, restore_devices,
+                               rename_krea2_raw_to_diffusers)
 
 
 class KreaGenerator:
@@ -34,7 +36,6 @@ class KreaGenerator:
         self._blackwell = None
 
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
-        self._converted_dir = self._models_dir / "_converted"
         configure(self.cfg.get("performance", {}), str(self._models_dir))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
@@ -88,7 +89,7 @@ class KreaGenerator:
                                AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler)
         from transformers import Qwen3VLModel, AutoTokenizer
         from diffusers.utils import logging as dlogging
-        from safetensors.torch import load_file as safe_load_file, save_file
+        from safetensors.torch import load_file as safe_load_file
         dlogging.set_verbosity_error()
 
         gc.collect(); torch.cuda.empty_cache()
@@ -101,49 +102,31 @@ class KreaGenerator:
         info(f"Model: {self._model_filename}  ({self.model_path.stat().st_size/1024**3:.1f} GB)")
         info(f"Variant: {'turbo (8/0.0)' if self._is_turbo else 'raw (28/4.5)'}  repo={self._repo}")
 
-        # --- GPU 0: transformer ---
-        # Пробуем нативный from_single_file. Если падает (offline / fp8 scales) —
-        # грузим из конвертированного BF16 чекпоинта.
-        bf16_path = self._converted_dir / (self.model_path.name.replace(
-            '.safetensors', '_bf16_v3.safetensors'))                    # правка 5: v2 → v3
-        self._converted_dir.mkdir(parents=True, exist_ok=True)
-
-        transformer = None
+        # --- GPU 0/1: transformer (нативный FP8 W8A8) ---
         k_cfg = Krea2Transformer2DModel.load_config(
-            self._repo, subfolder="transformer")                        # правка 2: + строка
-        if bf16_path.exists():
-            info(f"Loading BF16 checkpoint: {bf16_path.name}")
-            bf16_sd = safe_load_file(str(bf16_path))                    # правка 3: было load_file
-            bf16_sd = rename_krea2_raw_to_diffusers(bf16_sd)
-            transformer = Krea2Transformer2DModel.from_config(k_cfg)    # правка 2: было from_config()
-            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
-            del bf16_sd
-            success("Transformer loaded from BF16 checkpoint")
-        else:
-            # FP8-scaled: from_single_file молчит про weight_scale → деквант сами
-            info("Converting FP8 → BF16 (деквант вручную, ~5 min)...")
-            bf16_sd = convert_krea2_fp8_to_bf16(str(self.model_path))
-            save_file(bf16_sd, str(bf16_path))
-            size_mb = sum(t.numel() * t.element_size() for t in bf16_sd.values()) / 1e6
-            info(f"Saved BF16 → {bf16_path.name} ({size_mb:.0f} MB)")
-            transformer = Krea2Transformer2DModel.from_config(k_cfg)
-            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
-            del bf16_sd
+            self._repo, subfolder="transformer")
+        mc = self.cfg.get("model", {})
+        transformer, rep = load_krea2_native(
+            self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
+            w8a8=bool(mc.get("w8a8", True)),
+            blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
+        success(f"Transformer: {rep['storage_gib']} GiB fp8 | W8A8={rep['w8a8']} | "
+                f"reshape={rep['reshaped']} | bit-exact={rep['bitexact']}")
 
-        transformer.enable_layerwise_casting(
-            storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16,
-            skip_modules_pattern=("norm", "scale_shift", "text_fusion", "img_in", "txt_in",
-                                  "time_embed", "time_mod_proj", "final_layer"))
-        transformer = transformer.to(self._device_0)
-        success("Transformer on GPU 0 (FP8 storage / BF16 compute)")
-
-        # --- GPU 0: Qwen-Image VAE (декод латентов) ---
-        info("Loading Qwen-Image VAE on GPU 0...")
+        # --- GPU 1: Qwen-Image VAE (декод латентов) ---
+        info("Loading Qwen-Image VAE on GPU 1...")
         vae = AutoencoderKLQwenImage.from_pretrained(
             self._repo, subfolder="vae", torch_dtype=torch.bfloat16, local_files_only=True)
-        vae = vae.to(self._device_0)
+        vae = vae.to(self._device_1)
         vae.enable_slicing(); vae.enable_tiling()
-        success("VAE on GPU 0")
+        # decode: зовём на GPU1, результат обратно на GPU0
+        _dec = vae.decode
+        def _decode(z, *a, **kw):
+            out = _dec(z.to(self._device_1), *a, **kw)
+            if hasattr(out, "sample"): out.sample = out.sample.to(self._device_0)
+            return out
+        vae.decode = _decode
+        success("VAE on GPU 1")
 
         # --- GPU 1: Qwen3-VL-4B (BF16 ~8 ГБ влезает) ---
         info("Loading Qwen3-VL-4B on GPU 1...")
@@ -254,10 +237,10 @@ class KreaGenerator:
             self._pipe = self._build_pipeline()
             self._parked = False
         elif self._parked:
-            self._pipe.transformer.to(self._device_0)
-            self._pipe.vae.to(self._device_0)
+            restore_devices(self._pipe.transformer)
+            self._pipe.vae.to(self._device_1)
             self._parked = False
-            info("Transformer+VAE: RAM -> GPU0")
+            info("Transformer+VAE: RAM -> GPU")
         return self._pipe
 
     def park_to_ram(self):
@@ -267,7 +250,7 @@ class KreaGenerator:
         self._pipe.vae.to("cpu")
         self._parked = True
         torch.cuda.empty_cache()
-        info("Transformer+VAE: GPU0 -> RAM")
+        info("Transformer+VAE: GPU -> RAM")
 
     def unload(self):
         self._pipe = None
@@ -278,79 +261,4 @@ class KreaGenerator:
         info("VRAM cleared")
 
 
-def convert_krea2_fp8_to_bf16(checkpoint_path: str) -> dict:
-    """Convert Krea2 FP8 scaled checkpoint to BF16.
 
-    Krea2 uses per-channel FP8 scales (weight_scale) for each linear layer.
-    Dequant: weight * weight_scale (row-wise).
-    """
-    from safetensors.torch import load_file as safe_load_file
-
-    sd = safe_load_file(checkpoint_path)
-    bf16_sd = {}
-
-    for key, tensor in sd.items():
-        if not isinstance(tensor, torch.Tensor):
-            bf16_sd[key] = tensor
-            continue
-
-        base = key[:-len(".weight")] if key.endswith(".weight") else key
-        ws = sd.get(base + ".weight_scale")          # была пропущена точка
-
-        if ws is not None and tensor.dtype == torch.float8_e4m3fn:
-            scale = ws.float()
-            if scale.numel() > 1:                    # per-channel [out] -> [out,1]
-                scale = scale.reshape(-1, 1)         # tensorwise-скаляр broadcasts сам
-            bf16_sd[key] = (tensor.float() * scale).to(torch.bfloat16)
-        elif key.endswith(".weight_scale"):
-            continue                                 # скейлы не нужны в BF16-чекпоинте
-        else:
-            bf16_sd[key] = tensor.to(torch.bfloat16)
-
-    # Переименовываем raw Krea2-ключи в diffusers-формат
-    return rename_krea2_raw_to_diffusers(bf16_sd)
-
-
-def rename_krea2_raw_to_diffusers(sd: dict) -> dict:
-    """Map raw Krea2 checkpoint keys → diffusers Krea2Transformer2DModel keys.
-
-    Covers all 430 tensors: top-level projections, blocks, txtfusion, norms, etc.
-    """
-    top = {
-        "first.": "img_in.",
-        "tmlp.0.": "time_embed.linear_1.",
-        "tmlp.2.": "time_embed.linear_2.",
-        "tproj.1.": "time_mod_proj.",
-        "txtmlp.0.": "txt_in.norm.",
-        "txtmlp.1.": "txt_in.linear_1.",
-        "txtmlp.3.": "txt_in.linear_2.",
-        "last.linear.": "final_layer.linear.",
-        "last.norm.": "final_layer.norm.",
-        "last.modulation.lin": "final_layer.scale_shift_table",
-        "txtfusion.": "text_fusion.",
-    }
-    out = {}
-    for k, v in sd.items():
-        nk = k
-        for a, b in top.items():
-            if nk.startswith(a):
-                nk = b + nk[len(a):]
-                break
-        nk = re.sub(r"^blocks\.(\d+)\.", r"transformer_blocks.\1.", nk)
-        nk = (nk.replace(".attn.wq.", ".attn.to_q.")
-                .replace(".attn.wk.", ".attn.to_k.")
-                .replace(".attn.wv.", ".attn.to_v.")
-                .replace(".attn.wo.", ".attn.to_out.0.")
-                .replace(".attn.gate.", ".attn.to_gate.")
-                .replace(".attn.qknorm.qnorm.scale", ".attn.norm_q.weight")
-                .replace(".attn.qknorm.knorm.scale", ".attn.norm_k.weight")
-                .replace(".mlp.gate.", ".ff.gate.")
-                .replace(".mlp.up.", ".ff.up.")
-                .replace(".mlp.down.", ".ff.down.")
-                .replace(".prenorm.scale", ".norm1.weight")
-                .replace(".postnorm.scale", ".norm2.weight")
-                .replace(".mod.lin", ".scale_shift_table")
-                .replace("txt_in.norm.scale", "txt_in.norm.weight")
-                .replace("final_layer.norm.scale", "final_layer.norm.weight"))
-        out[nk] = v
-    return out
