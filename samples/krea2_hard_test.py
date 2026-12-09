@@ -78,7 +78,7 @@ def t0_facts(model: Path):
             continue
         dt[d] += 1
         storage += math.prod(sh) * BYTES.get(d, 2)
-        if d == "U8":
+        if d == "U8" and not k.endswith(".comfy_quant"):
             u8_ex.append(k)
         if d.startswith("F8") and k.endswith(".weight"):
             base = k[:-7]
@@ -118,11 +118,34 @@ def t1_keymap(model: Path, repo: str):
     km = rename({k: k for k in raw})
     matched = [k for k in exp if k in km]
     missing = [k for k in exp if k not in km]
-    extra = [k for k in km if k not in exp and not k.endswith(W_SCALE + A_SCALE)]
-    shape_bad = [(k, tuple(exp[k].shape), tuple(h[km[k]]["shape"]))
-                 for k in matched if tuple(exp[k].shape) != tuple(h[km[k]]["shape"])]
-    print(f"  >>> несовпадений ФОРМ: {len(shape_bad)}")
-    if shape_bad: print(f"  [!] {shape_bad[:5]}")
+    extra = [k for k in km if k not in exp
+             and not k.endswith(W_SCALE + A_SCALE + (".comfy_quant",))]
+    # ── формы: numel-aware, тензоры в сравнение не допускаются ──
+    def _shp(v):
+        if isinstance(v, torch.Tensor):
+            return tuple(int(s) for s in v.shape)
+        if isinstance(v, dict):
+            return tuple(int(s) for s in v["shape"])
+        return tuple(int(s) for s in v)
+
+    with safe_open(str(model), framework="pt") as f:
+        file_shapes = {k: tuple(f.get_slice(k).get_shape()) for k in f.keys()}
+
+    shape_bad, reshapes = [], []
+    for key in exp:
+        old = km.get(key)
+        if old is None or old not in file_shapes:
+            continue
+        want, got = _shp(exp[key]), _shp(file_shapes[old])
+        if want == got:
+            continue
+        if math.prod(want) == math.prod(got):
+            reshapes.append((key, want, got))
+        else:
+            shape_bad.append((key, want, got))
+    print(f"  >>> несовпадений ФОРМ: {len(shape_bad)}   reshape(numel ok): {len(reshapes)}")
+    if shape_bad:
+        print(f"  [!] {shape_bad[:5]}")
 
     with_bias = without_bias = 0
     mod_types, nonlin = Counter(), []
@@ -551,8 +574,7 @@ def main():
     d = R.get("T4_damage", {}); g = R.get("T2_gpu", {}); s = R.get("T3_gemm", {})
     k = R.get("T1_keymap", {})
     if k.get("fp8_without_bias", 0) > 0:
-        print(f"  ● баг подтверждён: {k['fp8_without_bias']} fp8-Linear БЕЗ bias — "
-              f"проверка по bias ломает загрузку")
+        print(f"  ● справка: {k['fp8_without_bias']} fp8-Linear без bias — проверка по типу модуля, не по bias (OK)")
     if d.get("naked_zeroed_pct", 0) > 0.5:
         print(f"  ● голой каст убивает {d['naked_zeroed_pct']}% весов; "
               f"naked={d.get('naked_cast')} dB против rowwise={d.get('fp8_rowwise')} dB")

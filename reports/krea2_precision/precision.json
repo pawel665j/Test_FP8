@@ -1,0 +1,351 @@
+[
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 24.48,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "F32": 174,
+      "BF16": 256
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "Animosity_Krea2_V2.0_bf16.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 12.24,
+    "bf16_share": 0.049,
+    "dtypes": {
+      "F32": 165,
+      "BF16": 9,
+      "F8_E4M3": 256,
+      "U8": 256
+    },
+    "n_scaled": 256,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 256,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 256
+    },
+    "scale_shapes": {
+      "[]": 256
+    },
+    "naked_examples": [],
+    "file": "Animosity_Krea2_V2.0_fp8.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 12.56,
+    "bf16_share": 0.099,
+    "dtypes": {
+      "BF16": 206,
+      "F8_E4M3": 224,
+      "U8": 224
+    },
+    "n_scaled": 224,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 224,
+      ".scale_weight": 0,
+      ".input_scale": 224,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 448
+    },
+    "scale_shapes": {
+      "[]": 448
+    },
+    "naked_examples": [],
+    "file": "CyberRealistic_Krea2_V3.0_fp8_e4m3.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 8.79,
+    "bf16_share": 0.075,
+    "dtypes": {
+      "BF16": 89,
+      "F8_E4M3": 112
+    },
+    "n_scaled": 112,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 112,
+      ".scale_weight": 0,
+      ".input_scale": 112,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 224
+    },
+    "scale_shapes": {
+      "[]": 224
+    },
+    "naked_examples": [],
+    "file": "flux-2-klein-9b-fp8.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 16.91,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "BF16": 233
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "flux-2-klein-9b-fp8_bf16_v2.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 16.91,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "BF16": 201
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "flux-2-klein-9b.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 8.91,
+    "bf16_share": 0.102,
+    "dtypes": {
+      "BF16": 93,
+      "F8_E4M3": 108
+    },
+    "n_scaled": 108,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 108,
+      ".scale_weight": 0,
+      ".input_scale": 108,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 216
+    },
+    "scale_shapes": {
+      "[]": 216
+    },
+    "naked_examples": [],
+    "file": "flux-2-klein-base-9b-fp8.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 16.91,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "BF16": 233
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "flux-2-klein-base-9b-fp8_bf16.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 16.91,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "BF16": 233
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "flux-2-klein-base-9b-fp8_bf16_v2.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "BF16-TOO-BIG (не влезет в 16 GiB без offload)",
+    "storage_gib": 16.91,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "BF16": 233
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "flux-2-klein-base-9b-fp8_bf16_v3.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 12.24,
+    "bf16_share": 0.049,
+    "dtypes": {
+      "BF16": 174,
+      "F8_E4M3": 256
+    },
+    "n_scaled": 256,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 256,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 256
+    },
+    "scale_shapes": {
+      "[]": 256
+    },
+    "naked_examples": [],
+    "file": "krea2_turbo_fp8_scaled.safetensors"
+  },
+  {
+    "kind": "FP8_NAKED",
+    "verdict": "NAKED (скейлов нет: точность ограничена файлом, апкаст не лечит)",
+    "storage_gib": 8.46,
+    "bf16_share": 0.0,
+    "dtypes": {
+      "BF16": 80,
+      "F8_E4M3": 121
+    },
+    "n_scaled": 0,
+    "n_naked": 121,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [
+      "model.diffusion_model.double_blocks.0.img_attn.proj.weight",
+      "model.diffusion_model.double_blocks.0.img_attn.qkv.weight",
+      "model.diffusion_model.double_blocks.0.img_mlp.0.weight"
+    ],
+    "file": "Miraclein_4.5_9b_FP8.safetensors"
+  },
+  {
+    "kind": "BF16",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 9.47,
+    "bf16_share": 1.0,
+    "dtypes": {
+      "F32": 1,
+      "BF16": 378
+    },
+    "n_scaled": 0,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 0,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {},
+    "scale_shapes": {},
+    "naked_examples": [],
+    "file": "moss_image_sft_bf16.safetensors"
+  },
+  {
+    "kind": "FP8_SCALED",
+    "verdict": "NATIVE-OK",
+    "storage_gib": 12.24,
+    "bf16_share": 0.049,
+    "dtypes": {
+      "BF16": 174,
+      "F8_E4M3": 256,
+      "U8": 256
+    },
+    "n_scaled": 256,
+    "n_naked": 0,
+    "scale_tails": {
+      ".weight_scale": 256,
+      ".scale_weight": 0,
+      ".input_scale": 0,
+      ".scale_input": 0,
+      ".activation_scale": 0
+    },
+    "scale_dtypes": {
+      "F32": 256
+    },
+    "scale_shapes": {
+      "[]": 256
+    },
+    "naked_examples": [],
+    "file": "Muse By Stable Yogi Krea2 V4.0 Extended CIV fp8-scaled C86.safetensors"
+  }
+]

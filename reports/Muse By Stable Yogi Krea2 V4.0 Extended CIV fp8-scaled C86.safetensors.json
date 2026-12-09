@@ -1,0 +1,49 @@
+{
+  "T0_facts": {
+    "dtypes": {
+      "BF16": 174,
+      "F8_E4M3": 256,
+      "U8": 256
+    },
+    "scaled": 256,
+    "naked": 0,
+    "scale_shapes": {
+      "[]": 256
+    },
+    "scale_dtypes": {
+      "F32": 256
+    },
+    "storage_gib": 12.239,
+    "u8_unknown": 0,
+    "u8_examples": [],
+    "naked_examples": [],
+    "tensor_count": 942
+  },
+  "T6_env": {
+    "torch": "2.15.0+cu132",
+    "cuda": "13.2",
+    "diffusers": "0.43.0",
+    "transformers": "5.24.1",
+    "torchao": null,
+    "triton": null,
+    "ram_total_gib": 127.9,
+    "ram_avail_gib": 112.5,
+    "forward_signature": "(self, hidden_states: torch.Tensor, encoder_hidden_states: torch.Tensor, timestep: torch.Tensor, position_ids: torch.Tensor, encoder_attention_mask: torch.Tensor | None = None, attention_kwargs: dict[str, typing.Any] | None = None, return_dict: bool = True) -> diffusers.models.modeling_outputs.Transformer2DModelOutput | tuple[torch.Tensor]"
+  },
+  "T1_keymap": {
+    "init_ms": 60.2,
+    "expected": 430,
+    "matched": 430,
+    "missing": [],
+    "extra": [],
+    "fp8_total": 256,
+    "fp8_with_bias": 0,
+    "fp8_without_bias": 256,
+    "module_types": {
+      "Linear": 256
+    },
+    "fp8_non_linear": [],
+    "native_scale_hint": false,
+    "shape_mismatch": []
+  }
+}

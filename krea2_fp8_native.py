@@ -14,6 +14,13 @@ A_SCALE = (".input_scale", ".scale_input", ".activation_scale")
 BYTES = {"F64":8,"F32":4,"F16":2,"BF16":2,"I64":8,"I32":4,"I16":2,"I8":1,"U8":1,
          "BOOL":1,"F8_E4M3":1,"F8_E5M2":1}
 MAX8 = 448.0
+_PREFIXES = ("model.diffusion_model.", "diffusion_model.", "model.")
+
+def _norm(k: str) -> str:
+    for p in _PREFIXES:
+        if k.startswith(p):
+            return k[len(p):]
+    return k
 
 def rename_krea2_raw_to_diffusers(sd: dict) -> dict:
     top = {"first.":"img_in.", "tmlp.0.":"time_embed.linear_1.",
@@ -25,7 +32,7 @@ def rename_krea2_raw_to_diffusers(sd: dict) -> dict:
            "txtfusion.":"text_fusion."}
     out = {}
     for k, v in sd.items():
-        nk = k
+        nk = _norm(k)          
         for a, b in top.items():
             if nk.startswith(a):
                 nk = b + nk[len(a):]; break
@@ -77,8 +84,11 @@ def _install(m, scale, w8a8):
                 y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=sc.reshape(1),
                                      out_dtype=dt).reshape(*x.shape[:-1], w.shape[0])
                 return y if m.bias is None else y + m.bias.to(dt)
-            except Exception:
-                m._k2_w8a8 = False          # один раз не вышло — дальше честный путь
+            except Exception as e:
+                m._k2_w8a8 = False
+                if not getattr(m, "_k2_err_logged", False):
+                    m._k2_err_logged = True
+                    print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
         wq = w.to(dt)
         if sc is not None: wq = wq * sc.to(dt)
         b = m.bias
@@ -132,8 +142,11 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     with safe_open(str(p), framework="pt") as f:
         raw = list(f.keys())
         km = rename_krea2_raw_to_diffusers({k: k for k in raw})
+        missing = [k for k in exp if k not in km]
+        if missing:
+            raise RuntimeError(f"нет {len(missing)}/{len(exp)} ключей; первые: {missing[:8]}")
         for key in exp:
-            old = km.get(key)
+            old = km[key]
             if old is None: raise RuntimeError(f"нет ключа {key}")
             t = f.get_tensor(old)
             want = tuple(exp[key].shape)
@@ -173,6 +186,14 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
             assert torch.equal(live.view(torch.uint8), disk.view(torch.uint8)), \
                 f"{key}: веса изменены при загрузке"
             rep["bitexact"] += 1
+    # часть чекпойнтов хранит нормы/биасы/таблицы в F32 — приводим к compute dtype
+    n_cast = 0
+    for m in net.modules():
+        for nm, p in list(m.named_parameters(recurse=False)):
+            if p.dtype in (torch.float32, torch.float16, torch.float64):
+                p.data = p.data.to(torch.bfloat16)
+                n_cast += 1
+    rep["cast_to_bf16"] = n_cast
     left = [n for n, t in list(net.named_parameters()) + list(net.named_buffers())
             if t.device.type == "meta"]
     assert not left, f"meta без данных: {left[:5]}"
@@ -184,3 +205,12 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
                                    for q in net.parameters()) / 1024**3, 3)
     print(f"[krea2-native] {rep} | блоков на {dev1}: {len(net.transformer_blocks) - cut}")
     return net, rep
+
+
+def w8a8_report(net):
+    mods = [(n, m) for n, m in net.named_modules() if hasattr(m, "_k2_w8a8")]
+    errs = [(n, m._k2_w8a8_err) for n, m in mods if getattr(m, "_k2_w8a8_err", None)]
+    return {"installed": len(mods),
+            "alive": sum(bool(getattr(m, "_k2_w8a8", False)) for _, m in mods),
+            "fallen": len(errs),
+            "first_err": errs[0] if errs else None}

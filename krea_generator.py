@@ -15,8 +15,7 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from cpu_workers import configure
-from krea2_fp8_native import (load_krea2_native, restore_devices,
-                               rename_krea2_raw_to_diffusers)
+from krea2_fp8_native import load_krea2_native, rename_krea2_raw_to_diffusers
 
 
 class KreaGenerator:
@@ -196,6 +195,8 @@ class KreaGenerator:
                     negative_prompt_embeds=npe, negative_prompt_embeds_mask=npm,
                     width=width, height=height, num_inference_steps=num_steps,
                     guidance_scale=guidance_scale, generator=gen, output_type="pil")
+            from krea2_fp8_native import w8a8_report
+            print("[w8a8]", w8a8_report(self._pipe.transformer))
             t1.record(); torch.cuda.synchronize()
             elapsed = t0.elapsed_time(t1) / 1000.0              # знак исправлен
 

@@ -1,0 +1,29 @@
+{
+  "expected": 430,
+  "files": {
+    "ok": {
+      "tensors": 686,
+      "rename": 430,
+      "rename_stripped": 430,
+      "bare_in_exp": 0,
+      "missing": [],
+      "candidates": {},
+      "u8": []
+    },
+    "bad": {
+      "tensors": 1102,
+      "rename": 430,
+      "rename_stripped": 430,
+      "bare_in_exp": 0,
+      "missing": [],
+      "candidates": {},
+      "u8": [
+        "model.diffusion_model.blocks.0.attn.gate.comfy_quant",
+        "model.diffusion_model.blocks.0.attn.wk.comfy_quant",
+        "model.diffusion_model.blocks.0.attn.wo.comfy_quant",
+        "model.diffusion_model.blocks.0.attn.wq.comfy_quant",
+        "model.diffusion_model.blocks.0.attn.wv.comfy_quant"
+      ]
+    }
+  }
+}

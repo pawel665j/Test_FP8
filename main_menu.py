@@ -312,8 +312,8 @@ def pick_size(params: dict, src: dict, model_type: str = "flux2"):
             warning("Введи номер пресета или ШxВ, например 1024x1536")
             return
         w0, h0 = int(m.group(1)), int(m.group(2))
-        w = max(256, min(2048, round(w0 / step) * step))
-        h = max(256, min(2048, round(h0 / step) * step))
+        w = max(256, min(3072, round(w0 / step) * step))
+        h = max(256, min(3072, round(h0 / step) * step))
         if (w, h) != (w0, h0):
             info(f"Округлено до кратного {step}: {w0}x{h0} → {w}x{h}")
         if w * h > 1_500_000:
