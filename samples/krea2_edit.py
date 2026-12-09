@@ -131,9 +131,10 @@ def current() -> EditSettings:
 def cache_token() -> tuple | None:
     """What invalidates the conditioning cache: the settings the Krea 2 engine reads while it
     encodes the references (and writes into the infotext), for a Krea 2 model only."""
-
-    from backend.args import dynamic_args
-
+    try:
+        from backend.args import dynamic_args
+    except ImportError:
+        return None                      # standalone: кэш кондиционирования не нужен
     if not dynamic_args.krea2:
         return None
     return tuple(current().__dict__.values())
