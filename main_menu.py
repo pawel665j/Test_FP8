@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
+os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
 
 import torch
 import logging

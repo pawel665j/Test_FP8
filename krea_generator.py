@@ -213,24 +213,6 @@ class KreaGenerator:
                 sampler_name="euler (flow-match)", is_sdxl=False)
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
-
-            if self.cfg.get("output", {}).get("auto_view", True):
-                try:
-                    from image_viewer import notify as viewer_notify
-                    viewer_notify({
-                        "image": str(output_path), "prompt": prompt,
-                        "negative_prompt": negative_prompt or "",
-                        "model": self._model_filename,
-                        "variant": "turbo" if self._is_turbo else "raw",
-                        "num_steps": num_steps, "guidance_scale": guidance_scale,
-                        "seed": current_seed, "width": width, "height": height,
-                        "sampler": "euler (flow-match)",
-                        "schedule": "mu=1.15" if self._is_turbo else "resolution shift",
-                        "elapsed": elapsed,
-                        "spool": str(Path(self.app_config.get_output_dir()).parent / "_viewer"),
-                    })
-                except Exception as e:
-                    warning(f"viewer: {e}")
         return generated
 
     def ensure_on_gpu(self):

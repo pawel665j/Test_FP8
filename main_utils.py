@@ -42,6 +42,7 @@ CRITICAL_PACKAGES = {
     "pydantic":        ">=2.14.0",
     "fastapi":         ">=0.109.0",
     "starlette":       ">=0.36.0",
+    "piexif":          ">=1.1.3",
 }
 
 # === Smoke-import'ы для критичных пакетов ===
