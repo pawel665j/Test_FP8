@@ -19,6 +19,10 @@ from krea2_fp8_native import load_krea2_native, restore_devices, w8a8_report
 
 
 class KreaGenerator:
+    # Потолок декодера Qwen-Image на 16 ГБ: ~3.95 GiB/Мп, свободно ~14.5 → 3.63 Мп.
+    # Измерено: 3.54 Мп прошло (пик 14.2), 4.19 Мп упало. Временно, до flux2_fp8_native.
+    MAX_MP = 3.63
+
     # Компоненты (TE/VAE/tokenizer/scheduler) — из diffusers-репо Krea2.
     # Трансформер — из локального single-file.
 
@@ -222,6 +226,19 @@ class KreaGenerator:
 
     def generate(self, prompt, negative_prompt="", width=1024, height=1024, num_steps=8,
                  guidance_scale=0.0, num_images=1, seed=None, model_name="KREA2", **kwargs):
+        # Пайплайн округляет стороны ВВЕРХ до vae_scale_factor(8) × patch_size(2) = 16.
+        # Бюджет считаем по тому, что реально будет выделено, а не по запросу.
+        w = (width + 15) // 16 * 16
+        h = (height + 15) // 16 * 16
+        mp = w * h / 1e6
+        if mp > self.MAX_MP:
+            warning(f"{width}x{height} → {w}x{h} = {mp:.2f} Мп > {self.MAX_MP} Мп — "
+                    f"декод не влезет в 16 ГБ. Понизь размер (r).")
+            return []
+        if (w, h) != (width, height):
+            info(f"Округлено до кратного 16: {width}x{height} → {w}x{h}")
+        width, height = w, h
+
         section("KREA 2 GENERATION", "🔥")
         info(f"Prompt: {prompt[:80]}...")
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
