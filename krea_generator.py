@@ -182,15 +182,8 @@ class KreaGenerator:
         info("TE: RAM → GPU1")
 
     def _decode_safe(self, vae, orig, z, *a, **kw):
-        """Латенты на диск ДО декода. GPU1 → GPU1 без TE → CPU."""
-        if self._lat_sink is not None:
-            try:
-                torch.save({"latents": z.detach().to("cpu"), **self._lat_meta}, self._lat_sink)
-                info(f"латенты → {Path(self._lat_sink).name} "
-                     f"({z.numel() * z.element_size() / 1024**2:.1f} МБ)")
-            except Exception as e:
-                warning(f"латенты не сохранены: {e}")
-            self._lat_sink = None
+        """GPU1 → GPU1 без TE → CPU. Латенты в RAM, на диск — только при провале."""
+        keep = z.detach().to("cpu")     # 1.7 МБ, живёт до конца декода
 
         mp = self._lat_meta.get("width", 0) * self._lat_meta.get("height", 0) / 1e6
         attempts = [(self._device_1, True), ("cpu", True)] if mp > 2.0 else \
@@ -222,6 +215,13 @@ class KreaGenerator:
                 if hasattr(vae, "clear_cache"):
                     vae.clear_cache()
                 torch.cuda.empty_cache()
+        if self._lat_sink is not None:
+            try:
+                torch.save({"latents": keep, **self._lat_meta}, self._lat_sink)
+                warning(f"декод провален; латенты сохранены: {self._lat_sink}")
+            except Exception as e:
+                warning(f"латенты не сохранены: {e}")
+            self._lat_sink = None
         raise RuntimeError("декод не удался ни на одном устройстве") from last
 
     def generate(self, prompt, negative_prompt="", width=1024, height=1024, num_steps=8,
