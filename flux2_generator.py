@@ -198,16 +198,9 @@ class Flux2Generator:
             raise
 
     def _decode_safe(self, vae, orig, z, *a, **kw):
-        """Латенты на диск ДО декода. Декод: GPU1 → GPU0 → CPU."""
+        """GPU1 → GPU0 → CPU. Латенты в RAM, на диск — только при провале."""
         from torch.nn.attention import sdpa_kernel, SDPBackend
-        if self._lat_sink is not None:
-            try:
-                torch.save({"latents": z.detach().to("cpu"), **self._lat_meta}, self._lat_sink)
-                info(f"латенты → {Path(self._lat_sink).name} "
-                     f"({z.numel() * z.element_size() / 1024**2:.1f} МБ)")
-            except Exception as e:
-                warning(f"латенты не сохранены: {e}")
-            self._lat_sink = None
+        keep = z.detach().to("cpu")     # живёт до конца декода
         backends = [SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION,
                     SDPBackend.MATH, SDPBackend.CUDNN_ATTENTION]
         last = None
@@ -229,6 +222,13 @@ class Flux2Generator:
                 last = e
                 warning(f"декод на {dev}: OOM → следующий")
                 torch.cuda.empty_cache()
+        if self._lat_sink is not None:
+            try:
+                torch.save({"latents": keep, **self._lat_meta}, self._lat_sink)
+                warning(f"декод провален; латенты сохранены: {self._lat_sink}")
+            except Exception as e:
+                warning(f"латенты не сохранены: {e}")
+            self._lat_sink = None
         raise RuntimeError("декод не удался ни на одном устройстве") from last
 
     def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
