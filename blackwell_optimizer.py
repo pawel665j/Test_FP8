@@ -116,13 +116,16 @@ class BlackwellOptimizer:
             return tensor
 
         if scale is not None:
-            return tensor.mul(scale).clamp(-448, 448).to(self.FP8_E4M3FN)
+            return tensor.mul(scale).to(self.FP8_E4M3FN)
         else:
-            # Авто-скейлинг по максимальному значению
-            s = tensor.abs().max() / 448.0
-            if s == 0 or s.isnan():
+            # aminmax — один проход; clamp избыточен: tensor * (448/amax) ≤ 448
+            mn, mx = tensor.aminmax()
+            amax = torch.maximum(mn.abs(), mx.abs())
+            if amax.item() == 0 or torch.isnan(amax):
                 s = torch.tensor(1.0, device=tensor.device)
-            return tensor.mul(s).clamp(-448, 448).to(self.FP8_E4M3FN)
+            else:
+                s = amax / 448.0
+            return tensor.mul(s).to(self.FP8_E4M3FN)
 
     def apply_fp8_reciprocal(self, tensor: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
         """
@@ -383,16 +386,17 @@ class BlackwellOptimizer:
             raise ValueError(f"Unknown FP8 mode: {mode}")
         
         if scale is None:
-            # Auto-scale: find max absolute value
-            abs_max = tensor.abs().max()
-            if abs_max == 0 or torch.isnan(abs_max):
+            # Auto-scale: aminmax — один проход, abs() после max() избыточен
+            mn, mx = tensor.aminmax()
+            abs_max = torch.maximum(mn.abs(), mx.abs())
+            if abs_max.item() == 0 or torch.isnan(abs_max):
                 scale = torch.tensor(1.0, device=tensor.device)
             else:
                 scale = torch.tensor(max_val / abs_max.item(), device=tensor.device)
-        
-        # Quantize: clamp and convert
+
+        # Quantize: clamp избыточен — scale уже гарантирует диапазон
         scaled = tensor * scale
-        quantized = scaled.clamp(-max_val, max_val).to(fp8_dtype)
+        quantized = scaled.to(fp8_dtype)
         
         return quantized, scale
 

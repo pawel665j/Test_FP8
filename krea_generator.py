@@ -6,23 +6,20 @@ Turbo: 8 steps, CFG 0.0, mu=1.15.  Raw/Base: 28 steps, CFG 4.5.
 """
 import gc
 import random
-import re
 import torch
 from pathlib import Path
 
 torch.set_float32_matmul_precision('high')
 
-from colors import section, info, warning, success, error
+from colors import section, info, warning, success
 from blackwell_optimizer import BlackwellOptimizer
 from cpu_workers import configure
-from krea2_fp8_native import load_krea2_native, rename_krea2_raw_to_diffusers
+from krea2_fp8_native import load_krea2_native, restore_devices, w8a8_report
 
 
 class KreaGenerator:
     # Компоненты (TE/VAE/tokenizer/scheduler) — из diffusers-репо Krea2.
     # Трансформер — из локального single-file.
-    REPO_TURBO = "CalamitousFelicitousness/Krea-2-Turbo-Diffusers"
-    REPO_RAW   = "CalamitousFelicitousness/Krea-2-Base-Diffusers"
 
     def __init__(self, app_config):
         self.app_config = app_config
@@ -88,7 +85,6 @@ class KreaGenerator:
                                AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler)
         from transformers import Qwen3VLModel, AutoTokenizer
         from diffusers.utils import logging as dlogging
-        from safetensors.torch import load_file as safe_load_file
         dlogging.set_verbosity_error()
 
         gc.collect(); torch.cuda.empty_cache()
@@ -117,12 +113,15 @@ class KreaGenerator:
         vae = AutoencoderKLQwenImage.from_pretrained(
             self._repo, subfolder="vae", torch_dtype=torch.bfloat16, local_files_only=True)
         vae = vae.to(self._device_1)
-        vae.enable_slicing(); vae.enable_tiling()
-        # decode: зовём на GPU1, результат обратно на GPU0
+        vae.enable_slicing()
+        if mc.get("vae_tiling", False):
+            vae.enable_tiling()
         _dec = vae.decode
         def _decode(z, *a, **kw):
             out = _dec(z.to(self._device_1), *a, **kw)
-            if hasattr(out, "sample"): out.sample = out.sample.to(self._device_0)
+            if isinstance(out, tuple):
+                return (out[0].to(self._device_0),) + out[1:]
+            out.sample = out.sample.to(self._device_0)
             return out
         vae.decode = _decode
         success("VAE on GPU 1")
@@ -172,10 +171,12 @@ class KreaGenerator:
         out_dir = Path(self.app_config.get_output_dir()); out_dir.mkdir(parents=True, exist_ok=True)
         saver = ImageSaver(output_dir=out_dir, fmt=self.app_config.get_output_format(),
                            quality=self.app_config.get_output_quality())
+        self.last_seeds = []
         generated = []
 
         for i in range(num_images):
             current_seed = seed + i if seed is not None else random.SystemRandom().randint(10**15, 10**16 - 1)
+            self.last_seeds.append(current_seed)
             section(f"IMAGE {i+1}/{num_images}", "🖼️")
             info(f"Seed: {current_seed} | {width}x{height} | Steps: {num_steps}")
 
@@ -183,36 +184,34 @@ class KreaGenerator:
             t0.record()
             with torch.inference_mode():
                 gen = torch.Generator(device=self._device_0).manual_seed(current_seed)
-                # Пред-кодирование на cuda:1 -> перенос на cuda:0 (иначе device-mismatch в цикле)
                 pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1))
-                pe, pm = pe.to(self._device_0), pm.to(self._device_0)
+                pe, pm = pe.to(self._device_0, torch.bfloat16), pm.to(self._device_0)
                 npe = npm = None
-                if guidance_scale > 0 and negative_prompt:      # Krea2: CFG при >0
+                if guidance_scale > 0 and negative_prompt:
                     npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1))
-                    npe, npm = npe.to(self._device_0), npm.to(self._device_0)
+                    npe, npm = npe.to(self._device_0, torch.bfloat16), npm.to(self._device_0)
                 result = pipe(
                     prompt=None, prompt_embeds=pe, prompt_embeds_mask=pm,
                     negative_prompt_embeds=npe, negative_prompt_embeds_mask=npm,
                     width=width, height=height, num_inference_steps=num_steps,
                     guidance_scale=guidance_scale, generator=gen, output_type="pil")
-            from krea2_fp8_native import w8a8_report
-            print("[w8a8]", w8a8_report(self._pipe.transformer))
             t1.record(); torch.cuda.synchronize()
-            elapsed = t0.elapsed_time(t1) / 1000.0              # знак исправлен
+            elapsed = t0.elapsed_time(t1) / 1000.0
 
             for gi in range(torch.cuda.device_count()):
                 info(f"GPU{gi}: {torch.cuda.memory_allocated(gi)/1024**3:.1f}/"
                      f"{torch.cuda.get_device_properties(gi).total_memory/1024**3:.1f} GB "
                      f"(peak: {torch.cuda.max_memory_allocated(gi)/1024**3:.1f})")
 
-            image = result.images[0]
             output_path = saver.save_image(
-                image=image, prompt=prompt, negative_prompt=negative_prompt or "",
+                image=result.images[0], prompt=prompt, negative_prompt=negative_prompt or "",
                 model_name=model_name, num_steps=num_steps, guidance_scale=guidance_scale,
                 seed=current_seed, width=width, height=height,
                 sampler_name="euler (flow-match)", is_sdxl=False)
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
+
+        print("[w8a8]", w8a8_report(pipe.transformer))
         return generated
 
     def ensure_on_gpu(self):

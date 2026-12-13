@@ -79,13 +79,19 @@ def _install(m, scale, w8a8):
             try:
                 x2 = x.reshape(-1, w.shape[1])
                 if not x2.is_contiguous(): x2 = x2.contiguous()
-                sa = (x2.abs().amax().float() / MAX8).clamp_min(1e-12).reshape(1)
-                x8 = (x2 * (1.0 / sa).to(x2.dtype)).clamp(-MAX8, MAX8).to(torch.float8_e4m3fn)
+                # aminmax — один проход, без alloc 113 МБ на каждый Linear.
+                # 1% запас заменяет clamp-проход: (1.0/sa) округляется в bf16 с ошибкой до 0.4% →
+                # максимальный элемент может стать 448.9, каст в e4m3 на переполнении даёт NaN.
+                mn, mx = x2.aminmax()
+                amax = torch.maximum(mn.abs(), mx.abs()).float()
+                sa = (amax * (1.01 / MAX8)).clamp_min(1e-12).reshape(1)
+                x8 = x2.mul((1.0 / sa).to(x2.dtype)).to(torch.float8_e4m3fn)
                 y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=sc.reshape(1),
                                      out_dtype=dt).reshape(*x.shape[:-1], w.shape[0])
                 return y if m.bias is None else y + m.bias.to(dt)
             except Exception as e:
                 m._k2_w8a8 = False
+                m._k2_w8a8_err = f"{type(e).__name__}: {e}"
                 if not getattr(m, "_k2_err_logged", False):
                     m._k2_err_logged = True
                     print(f"[w8a8 FAIL] {type(e).__name__}: {e}")

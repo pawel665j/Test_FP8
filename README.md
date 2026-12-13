@@ -15,6 +15,9 @@ run.bat
 # Или вручную:
 uv venv .venv
 .venv\Scripts\python.exe main_menu.py
+
+# Web UI (опционально)
+.venv\Scripts\python.exe ui_gradio.py   → http://127.0.0.1:7861
 ```
 
 **При первом запуске `main_menu.py` автоматически:**
@@ -66,23 +69,60 @@ uv venv .venv
 
 ---
 
-## 📂 Структура
+## 📂 Структура проекта
 
 ```
 S:/test/
 ├── main_menu.py          # Главное меню + авто-установка зависимостей
 ├── main_utils.py         # CUDA detection, GPU info, venv creation
 ├── run.bat               # Стартовый скрипт (создаёт .venv)
+├── ui_gradio.py          # Web UI (Gradio) → http://127.0.0.1:7861
+├── generator.py          # Базовый генератор (SD 1.5 / SDXL)
 ├── flux2_generator.py    # FLUX.2 Klein pipeline (2x GPU)
 ├── krea_generator.py     # Krea2 Turbo pipeline (2x GPU)
-├── model_test.py         # Probe safetensors + вердикт + HF cache check
+├── krea2_fp8_native.py   # Krea2 FP8 native оптимизации
+├── blackwell_optimizer.py# FP8/BF8 утилиты для RTX 50xx (Blackwell)
+├── fp8_cast_fixer.py     # FP8 cast fixer
+├── convert_fp8_checkpoint.py # Конвертер FP8 checkpoint
+│
+├── model_loader.py       # Универсальный загрузчик моделей
 ├── model_detector.py     # Fingerprint detector (flux2/krea2/flux/sdxl)
 ├── model_probe.py        # FP8 scaled_mm GPU test
-├── download_klein_components.py  # Одноразовый download HF компонентов
+├── model_test.py         # Probe safetensors + вердикт + HF cache check
+├── model_cache.py        # Кэш загрузчиков (process-level)
+├── model_keys.py         # Анализ ключей весов
+├── model_variant.py      # Определение варианта (base/distilled/turbo)
+│
+├── app_config.py         # Централизованная конфигурация приложения
+├── config_loader.py      # Загрузка и валидация JSON конфигов
+├── config_defaults.py    # Дефолтные конфиги, пресеты, размеры
+├── normalize_configs.py  # Нормализация конфигов, авто-создание
+├── session_store.py      # Сохранение/загрузка сессий (params)
+├── cpu_workers.py        # Авто-определение пулов потоков по железу
+│
+├── saves.py              # ImageSaver (PNG/JPEG, metadata)
+├── preview.py            # Превью изображений
+├── monitor.py            # SystemMonitor (CPU/RAM/GPU/VRAM)
+├── colors.py             # Цветное форматирование вывода
+├── prompt.txt            # Текущий промпт
+│
+├── docs/                 # Документация
+│   ├── cache.md          # Кэширование моделей
+│   ├── configs.md        # Конфигурация
+│   ├── generation_flux2.md
+│   ├── generation_krea2.md
+│   ├── search.md         # Поиск по кэшу
+│   ├── startup.md        # Запуск и инициализация
+│   └── test_model.md     # Тестирование моделей
+├── reports/              # Отчёты probe и метаданные моделей
+├── samples/              # Образцы кода, сниппеты, аудиты
+├── .hwinfo.json          # Кэш информации о железе
+├── .model_history.json   # История папок с моделями
+├── .session_params.json  # Параметры текущей сессии
+├── .deps_ok.json         # Штамп проверки зависимостей
 ├── pyproject.toml        # Зависимости (uv)
 ├── requirements.txt      # Зависимости (pip)
-├── configs/              # JSON конфиги моделей
-└── models/               # .safetensors файлы
+└── uv.lock               # Lock-файл uv
 ```
 
 ---
@@ -96,6 +136,18 @@ S:/test/
   0 - Очистить кэш моделей
   9 - Выход
 ```
+
+### Web UI
+
+```powershell
+.venv\Scripts\python.exe ui_gradio.py
+```
+
+Открывает Gradio UI на `http://127.0.0.1:7861`.
+- Выбор модели из папки
+- Настройка параметров (prompt, CFG, steps, seed, размер)
+- Генерация с live-превью
+- Параметры только в памяти (конфиги/история не пишутся)
 
 ### Пункт 3: Тест модели
 
@@ -151,6 +203,38 @@ S:/test/
 - Turbo режим: 8 steps, CFG=0.0, mu=1.15
 - Raw режим не помещается на 2x16GB
 
+### CPU Workers — авто по железу
+
+`cpu_workers.py` автоматически определяет размеры пулов потоков по формуле:
+
+| Пул | Формула SSD | Формула NVMe | Формула HDD | Формула SATA SSD |
+|-----|-------------|-------------|-------------|-----------------|
+| **probe** (скан моделей) | `min(16, max(4, лог/4))` | `min(32, max(8, лог/2))` | `2` | `min(16, max(4, лог/4))` |
+| **save** (PNG-сжатие) | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` |
+| **torch_threads** | `ядра_на_сокет` | `ядра_на_сокет` | `ядра_на_сокет` | `ядра_на_сокет` |
+
+**Приоритет настройки:** явное число в конфиге > переменная окружения > auto
+
+```json
+"performance": {
+  "workers": {"probe": "auto", "save": "auto", "torch_threads": "auto"},
+  "batch_size": 1,
+  "embed_cache": true
+}
+```
+
+Вместо `"auto"` — любое число: `"save": 12`, `"torch_threads": 28`.
+
+**Переменные окружения:** `FLUX_PROBE_WORKERS`, `FLUX_SAVE_WORKERS`, `FLUX_TORCH_THREADS`
+
+> ⚠️ Больше потоков ≠ быстрее. PNG-сжатие редкое (картинки приходят раз в десятки секунд) — больше 8 просто простаивает. Probe на HDD больше 2 реально **вредит** (головка мечется). Auto — это потолок разумного, а не «все 56 ядер».
+
+### `.hwinfo.json` — кэш железа
+
+При первом запуске определяется тип диска (SSD/NVMe/HDD) и ядра на сокет через PowerShell. Результат кэшируется в `.hwinfo.json`.
+
+**Когда удалять:** новый диск / перестановка CPU / автоопределение сломалось.
+
 ---
 
 ## 🔍 Диагностика
@@ -159,7 +243,7 @@ S:/test/
 
 ```powershell
 # Probe заголовка (без загрузки весов)
-python probe.py S:/models/flux-2-klein-base-9b-fp8.safetensors
+python model_test.py S:/models/flux-2-klein-base-9b-fp8.safetensors
 
 # Или через меню: пункт 3 → 1
 ```
@@ -178,24 +262,6 @@ python probe.py S:/models/flux-2-klein-base-9b-fp8.safetensors
 #   - tensorwise scaled_mm (scale_a, scale_b)
 #   - rowwise scaled_mm (scale_a[M,1], scale_b[1,N])
 #   - tensorwise с bias
-```
-
-### Проверка HF кэша
-
-```powershell
-# Меню: пункт 3 → 1 (автоматически для flux2)
-# Проверяет наличие в ~/.cache/huggingface/hub:
-#   - model_index.json
-#   - transformer/config.json
-#   - text_encoder/config.json
-#   - vae/config.json
-#   - tokenizer/tokenizer_config.json
-#   - scheduler/scheduler_config.json
-```
-
-**Если что-то отсутствует:**
-```powershell
-python download_klein_components.py
 ```
 
 ---
@@ -225,15 +291,6 @@ python download_klein_components.py
 **Причина:** BF16 weights 9B ≈ 18 GB не влезает в 16 GB.
 
 **Решение:** `enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)` → хранение ~9.6 GB.
-
-### Offline режим не работает
-
-**Причина:** Нет компонентов в HF кэше.
-
-**Решение:**
-```powershell
-python download_klein_components.py
-```
 
 ---
 
@@ -272,40 +329,6 @@ pip show torch torchvision diffusers transformers bitsandbytes
 - diffusers: `0.43.0`
 - transformers: `5.24.1`
 - bitsandbytes: `0.50.2`
-
----
-
-## ⚙️ CPU Workers — авто по железу
-
-`cpu_workers.py` автоматически определяет размеры пулов потоков по формуле:
-
-| Пул | Формула SSD | Формула NVMe | Формула HDD | Формула SATA SSD |
-|-----|-------------|-------------|-------------|-----------------|
-| **probe** (скан моделей) | `min(16, max(4, лог/4))` | `min(32, max(8, лог/2))` | `2` | `min(16, max(4, лог/4))` |
-| **save** (PNG-сжатие) | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` | `min(8, max(2, физ/4))` |
-| **torch_threads** | `ядра_на_сокет` | `ядра_на_сокет` | `ядра_на_сокет` | `ядра_на_сокет` |
-
-**Приоритет настройки:** явное число в конфиге > переменная окружения > auto
-
-```json
-"performance": {
-  "workers": {"probe": "auto", "save": "auto", "torch_threads": "auto"},
-  "batch_size": 1,
-  "embed_cache": true
-}
-```
-
-Вместо `"auto"` — любое число: `"save": 12`, `"torch_threads": 28`.
-
-**Переменные окружения:** `FLUX_PROBE_WORKERS`, `FLUX_SAVE_WORKERS`, `FLUX_TORCH_THREADS`
-
-> ⚠️ Больше потоков ≠ быстрее. PNG-сжатие редкое (картинки приходят раз в десятки секунд) — больше 8 просто простаивает. Probe на HDD больше 2 реально **вредит** (головка мечется). Auto — это потолок разумного, а не «все 56 ядер».
-
-### `.hwinfo.json` — кэш железа
-
-При первом запуске определяется тип диска (SSD/NVMe/HDD) и ядра на сокет через PowerShell. Результат кэшируется в `.hwinfo.json`.
-
-**Когда удалять:** новый диск / перестановка CPU / автоопределение сломалось.
 
 ---
 

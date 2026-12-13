@@ -7,6 +7,7 @@ CPU  : пул PNG-сжатия (8 потоков), скан моделей (16 �
 import gc
 import random
 import inspect
+import time
 import torch
 from pathlib import Path
 
@@ -31,6 +32,9 @@ class Flux2Generator:
         self._blackwell = None
         self._embed_cache = {}          # prompt -> (embeds, aux), tensors на cuda:0
         self._accepts_embeds = None     # поддерживает ли pipe(prompt_embeds=...)
+        self._lat_sink = None           # куда писать латенты перед декодом
+        self._lat_meta = {}
+        self.last_seeds = []
 
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
@@ -74,6 +78,7 @@ class Flux2Generator:
             return hit
         with torch.inference_mode():
             emb, aux = pipe.encode_prompt(prompt=prompt, device=torch.device(self._device_0))
+        emb = emb.to(self._device_0, torch.bfloat16)   # aux не трогаем — там ids
         if len(self._embed_cache) >= 16:
             self._embed_cache.clear()
         self._embed_cache[prompt] = (emb, aux)
@@ -148,17 +153,13 @@ class Flux2Generator:
 
             vae = AutoencoderKLFlux2.from_pretrained(REPO, subfolder="vae",
                                                      torch_dtype=torch.bfloat16, local_files_only=True)
-            vae = vae.to(self._device_0)
+            vae = vae.to(self._device_1)          # GPU1: после NF4-TE свободно ~10 ГБ
             vae.enable_slicing()
-            from torch.nn.attention import sdpa_kernel, SDPBackend
+            if hasattr(vae, "enable_tiling"):
+                vae.enable_tiling()
             _orig_decode = vae.decode
-            def _safe_decode(*a, **kw):
-                with sdpa_kernel([SDPBackend.FLASH_ATTENTION,
-                                  SDPBackend.EFFICIENT_ATTENTION,
-                                  SDPBackend.MATH]):
-                    return _orig_decode(*a, **kw)
-            vae.decode = _safe_decode
-            success("VAE loaded on GPU 0")
+            vae.decode = lambda z, *a, **kw: self._decode_safe(vae, _orig_decode, z, *a, **kw)
+            success(f"VAE on {self._device_1} (декод вне GPU0)")
 
             text_encoder = Qwen3ForCausalLM.from_pretrained(
                 REPO, subfolder="text_encoder",
@@ -196,6 +197,40 @@ class Flux2Generator:
             traceback.print_exc()
             raise
 
+    def _decode_safe(self, vae, orig, z, *a, **kw):
+        """Латенты на диск ДО декода. Декод: GPU1 → GPU0 → CPU."""
+        from torch.nn.attention import sdpa_kernel, SDPBackend
+        if self._lat_sink is not None:
+            try:
+                torch.save({"latents": z.detach().to("cpu"), **self._lat_meta}, self._lat_sink)
+                info(f"латенты → {Path(self._lat_sink).name} "
+                     f"({z.numel() * z.element_size() / 1024**2:.1f} МБ)")
+            except Exception as e:
+                warning(f"латенты не сохранены: {e}")
+            self._lat_sink = None
+        backends = [SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION,
+                    SDPBackend.MATH, SDPBackend.CUDNN_ATTENTION]
+        last = None
+        for dev in (self._device_1, self._device_0, "cpu"):
+            try:
+                if str(vae.device) != dev:
+                    vae.to(dev)
+                if dev == "cpu":
+                    warning("декод на CPU — медленно, но картинка будет")
+                with sdpa_kernel(backends):
+                    out = orig(z.to(dev), *a, **kw)
+                if isinstance(out, tuple):
+                    return (out[0].to(self._device_0),) + out[1:]
+                out.sample = out.sample.to(self._device_0)
+                return out
+            except Exception as e:
+                if "out of memory" not in str(e).lower():
+                    raise
+                last = e
+                warning(f"декод на {dev}: OOM → следующий")
+                torch.cuda.empty_cache()
+        raise RuntimeError("декод не удался ни на одном устройстве") from last
+
     def generate(self, prompt, negative_prompt="", width=832, height=1216, num_steps=20,
                  guidance_scale=3.5, num_images=1, seed=None, model_name="FLUX2", **kwargs):
         section("FLUX 2 KLEIN GENERATION", "⚡")
@@ -224,6 +259,7 @@ class Flux2Generator:
         pos_embeds = self._get_embeds(pipe, prompt)[0] if use_embeds else None
 
         save_jobs = []
+        self.last_seeds = []
         i = 0
         while i < num_images:
             n = min(batch, num_images - i)
@@ -236,6 +272,12 @@ class Flux2Generator:
             start.record()
             try:
                 with torch.inference_mode():
+                    self.last_seeds.extend(seeds)
+                    self._lat_sink = out_dir / f"{time.strftime('%H%M%S')}_{seeds[0]}_lat.pt"
+                    self._lat_meta = dict(seeds=seeds, width=width, height=height, prompt=prompt,
+                                          negative_prompt=negative_prompt or "", num_steps=num_steps,
+                                          guidance_scale=guidance_scale, model=self._model_filename,
+                                          sampler="FlowMatchEulerDiscrete")
                     gens = [torch.Generator(device=self._device_0).manual_seed(s) for s in seeds]
                     call = dict(width=width, height=height, num_inference_steps=num_steps,
                                 guidance_scale=guidance_scale, generator=gens,
@@ -247,7 +289,9 @@ class Flux2Generator:
                     else:
                         call["prompt"] = prompt
                     result = pipe(**call)
-            except torch.cuda.OutOfMemoryError:
+            except (torch.cuda.OutOfMemoryError, RuntimeError) as e:
+                if isinstance(e, RuntimeError) and "out of memory" not in str(e).lower():
+                    raise
                 if n > 1:
                     warning(f"OOM на batch={n} → откат на batch=1, повторяю")
                     batch = 1
