@@ -27,7 +27,7 @@ from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
-from config_defaults import preset_for, is_converted, SIZES, resolve, print_params
+from config_defaults import CONFIGS_DIR, preset_for, is_converted, SIZES, resolve, print_params
 from monitor import SystemMonitor
 from main_utils import (
     detect_cuda_backend, ensure_venv,

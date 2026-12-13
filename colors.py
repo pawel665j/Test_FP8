@@ -71,7 +71,7 @@ def _supports_color():
 
 
 def _dw(s: str) -> int:
-    """Display width: emoji/宽字符 = 2, ASCII = 1."""
+    """Display width: emoji/Wide/Fullwidth = 2, ASCII = 1."""
     import unicodedata
     return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
 
@@ -107,10 +107,11 @@ def cprint(text: str, color: str = "", bold: bool = False, bg: str = "", end: st
 def banner(text: str, width: int = 60):
     """Красивый баннер с текстом по центру."""
     border = Colors.CYAN + "━" * width + Colors.RESET
-    padding = (width - len(text) - 2) // 2
+    tw = _dw(text)
+    padding = (width - tw - 2) // 2
     if padding < 1:
         padding = 1
-    line = Colors.CYAN + "┃" + Colors.RESET + " " * padding + Colors.BOLD + text + Colors.RESET + " " * (width - padding - len(text) - 2) + Colors.CYAN + "┃" + Colors.RESET
+    line = Colors.CYAN + "┃" + Colors.RESET + " " * padding + Colors.BOLD + text + Colors.RESET + " " * (width - padding - tw - 2) + Colors.CYAN + "┃" + Colors.RESET
     print()
     print(border)
     print(line)

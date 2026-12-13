@@ -27,6 +27,56 @@ from colors import (
 from model_detector import probe_file, probe_gpu, detect_model_format, read_header, detect_model_type
 
 
+# ── Локальная проверка репо (приоритетнее hub-кэша) ─────────────────────────
+_LOCAL_NEED_CFG = ("model_index.json", "transformer/config.json", "text_encoder/config.json",
+                   "vae/config.json", "tokenizer/tokenizer_config.json",
+                   "scheduler/scheduler_config.json")
+_LOCAL_NEED_WEIGHTS = ("vae", "text_encoder")   # transformer берётся из single-file
+
+
+def _local_repo(models_dir: Path, repo_id: str):
+    """Тот же порядок поиска, что в генераторе."""
+    name = repo_id.split("/")[-1]
+    for cand in (models_dir.parent / name, models_dir / name):
+        if (cand / "model_index.json").exists() or (cand / "transformer" / "config.json").exists():
+            return cand
+    return None
+
+
+def _repo_missing(root: Path) -> list:
+    miss = [f for f in _LOCAL_NEED_CFG if not (root / f).exists()]
+    for sub in _LOCAL_NEED_WEIGHTS:
+        d = root / sub
+        if not d.is_dir() or not any(d.glob("*.safetensors")):
+            miss.append(f"{sub}/*.safetensors")
+    return miss
+
+
+def print_repo_status(repo_id: str, models_dir=None) -> bool:
+    """True = компоненты найдены. Локальная папка приоритетнее hub-кэша."""
+    section("REPO CHECK", "📦")
+    info(f"Repo: {repo_id}")
+    if models_dir is not None:
+        local = _local_repo(Path(models_dir), repo_id)
+        if local is not None:
+            miss = _repo_missing(local)
+            if miss:
+                warning(f"Папка {local} есть, но не хватает: {miss}")
+                return False
+            success(f"✅ Локальная папка: {local} — offline готов")
+            return True
+    cache = check_hf_cache(repo_id)
+    if "error" in cache:
+        warning(f"HF cache check: {cache['error']}")
+        return False
+    missing = [k for k, ok in cache.items() if not ok]
+    if missing:
+        warning(f"Нет ни локальной папки, ни в кэше: {missing}")
+        return False
+    success("✅ Компоненты в HF-кэше — offline готов")
+    return True
+
+
 # ── Вердикт: model_type → загрузчик / пайплайн / TE ──────────────────────────
 LOADER_MAP = {
     "flux2": dict(
@@ -188,7 +238,7 @@ def print_hf_cache_status(repo_id: str):
 
 
 # ── Печать одного отчёта + вердикт ──────────────────────────────────────────
-def print_entry(entry: dict, recipes: Counter, fmt: tuple):
+def print_entry(entry: dict, recipes: Counter, fmt: tuple, model_dir=None):
     name = entry["name"]
     section(f"PROBE: {name}", "🔬")
     info(f"Папка: .../{entry['path']}/  |  Размер: {entry['disk_gb']} GB  |  Тензоров: {entry['tensors']}")
@@ -237,17 +287,12 @@ def print_entry(entry: dict, recipes: Counter, fmt: tuple):
     else:
         success(f"≈ {bf16:.1f} GB в BF16 — влезает в 16 GB.")
 
-    # ── HF Cache Check ──
-    # Определяем репо по имени файла (оба для flux2)
-    repos = []
-    if mt == "flux2":
-        repos = _repo_for(entry.get("name", ""), mt)
-    else:
-        r = HF_REPO_MAP.get(mt)
-        if r:
-            repos = [r]
+    # ── Repo Check (локальная папка приоритетнее hub-кэша) ──
+    repos = _repo_for(entry.get("name", ""), mt) if mt == "flux2" else (
+        [HF_REPO_MAP[mt]] if mt in HF_REPO_MAP else [])
     for repo in repos:
-        print_hf_cache_status(repo)
+        if print_repo_status(repo, model_dir):
+            break
 
 
 # ── Режимы ──────────────────────────────────────────────────────────────────
@@ -258,7 +303,7 @@ def probe_one(path: Path):
     hdr.pop("__metadata__", None)
     recipes, _ = classify_quant_recipe(hdr)
     fmt = detect_model_format(Path(path))
-    print_entry(entry, recipes, fmt)
+    print_entry(entry, recipes, fmt, Path(path).parent)
     timing("probe", time.perf_counter() - t0)
     return entry
 
