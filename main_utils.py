@@ -49,8 +49,9 @@ CRITICAL_PACKAGES = {
 # protobuf убран: модуль называется google.protobuf, а не protobuf.
 # Версия protobuf уже проверяется аудитом версий.
 SMOKE_IMPORTS = {
-    "diffusers": ["Flux2KleinPipeline", "Flux2Transformer2DModel", "AutoencoderKLFlux2"],
-    "transformers": ["Qwen3ForCausalLM", "Qwen2VLForConditionalGeneration"],
+    "diffusers": ["Flux2KleinPipeline", "Flux2Transformer2DModel", "AutoencoderKLFlux2",
+                  "Krea2Pipeline", "Krea2Transformer2DModel", "AutoencoderKLQwenImage"],
+    "transformers": ["Qwen3ForCausalLM", "Qwen3VLModel", "AutoTokenizer"],
     "bitsandbytes": [],  # нет публичных импортов, только bnb.nn
     "safetensors": ["safe_open"],
     "accelerate": [],

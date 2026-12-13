@@ -70,42 +70,25 @@ def _supports_color():
     return True
 
 
+def _dw(s: str) -> int:
+    """Display width: emoji/宽字符 = 2, ASCII = 1."""
+    import unicodedata
+    return sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in s)
+
+
+def _row(text: str, width: int = 79) -> str:
+    """Одна строка рамки: ║ text ║ с выравниванием по центру."""
+    pad = width - 2 - _dw(text)
+    left = pad // 2
+    return "║" + " " * left + text + " " * (pad - left) + "║"
+
+
 # Глобальный флаг поддержки цветов
 COLOR_ENABLED = _supports_color()
 
 if not COLOR_ENABLED:
-    # Если цвета не поддерживаются — все цвета пустые строки
-    class DisabledColors:
-        RESET = ""
-        BOLD = ""
-        DIM = ""
-        UNDERLINE = ""
-        BLACK = ""
-        RED = ""
-        GREEN = ""
-        YELLOW = ""
-        BLUE = ""
-        MAGENTA = ""
-        CYAN = ""
-        WHITE = ""
-        BRIGHT_BLACK = ""
-        BRIGHT_RED = ""
-        BRIGHT_GREEN = ""
-        BRIGHT_YELLOW = ""
-        BRIGHT_BLUE = ""
-        BRIGHT_MAGENTA = ""
-        BRIGHT_CYAN = ""
-        BRIGHT_WHITE = ""
-        BG_BLACK = ""
-        BG_RED = ""
-        BG_GREEN = ""
-        BG_YELLOW = ""
-        BG_BLUE = ""
-        BG_MAGENTA = ""
-        BG_CYAN = ""
-        BG_WHITE = ""
-    
-    Colors = DisabledColors
+    # Динамически: любые новые константы Colors автоматически пустые
+    Colors = type("DisabledColors", (), {k: "" for k in vars(Colors) if k.isupper()})
 
 
 def cprint(text: str, color: str = "", bold: bool = False, bg: str = "", end: str = "\n"):
@@ -137,15 +120,17 @@ def banner(text: str, width: int = 60):
 
 def project_logo():
     """Логотип проекта 'Хрень на постном масле'."""
-    logo = f"""
-{Colors.BG_YELLOW}{Colors.BLACK}{Colors.BOLD}
-{'╔' + '╗'.ljust(79, '═') + '╣'}
-{'║' + '  🧈 ХРЕНЬ НА ПОСТНОМ МАСЛЕ 🧈  '.center(79) + '║'}
-{'║' + '  FLUX 2 + KREA2 TURBO — 2x GPU 16GB FP8  '.center(79) + '║'}
-{'║' + '  Blackwell (sm_120) | FP8 GEMM | No Forge  '.center(79) + '║'}
-{'╚' + '╝'.ljust(79, '═') + '╣'}
-{Colors.RESET}"""
-    print(logo)
+    W = 79
+    rows_text = [
+        "🧈 ХРЕНЬ НА ПОСТНОМ МАСЛЕ 🧈",
+        "FLUX 2 + KREA2 TURBO — 2x GPU 16GB FP8",
+        "Blackwell (sm_120) | FP8 GEMM | No Forge",
+    ]
+    print(f"\n{Colors.BG_YELLOW}{Colors.BLACK}{Colors.BOLD}")
+    print("╔" + "═" * (W - 2) + "╗")
+    for s in rows_text:
+        print(_row(s, W))
+    print("╚" + "═" * (W - 2) + "╝" + Colors.RESET)
 
 
 def section(title: str, icon: str = "▸"):

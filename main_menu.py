@@ -4,12 +4,10 @@
 Главное меню — FLUX 2 + KREA2 TURBO, 2x GPU 16GB FP8.
 Без Forge, без comfyui.
 """
-import gc
 import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 os.environ["PYTHONIOENCODING"] = "utf-8"
@@ -24,15 +22,15 @@ logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 
 from model_cache import _LOADER_CACHE
-from config_loader import load_config, CONFIGS_DIR
+from config_loader import load_config
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
-from config_defaults import CONFIGS_DIR, preset_for, variant, is_converted, DEFAULT_PROMPTS, SIZES, resolve, print_params
+from config_defaults import preset_for, is_converted, SIZES, resolve, print_params
 from monitor import SystemMonitor
 from main_utils import (
-    detect_cuda_backend, get_torch_packages, ensure_venv,
+    detect_cuda_backend, ensure_venv,
     install_dependencies, print_gpu_info, audit_dependencies,
 )
 from colors import (
@@ -48,6 +46,13 @@ SESSION_MODEL_DIR = None
 
 # Кэш probe: (folder, mtime, size) -> list[(Path, model_type, entry)]
 _PROBE_CACHE: dict[tuple, list] = {}
+
+
+def warn_size(params: dict):
+    """Предупреждение о риске OOM на декоде — для ВСЕХ источников params."""
+    mp = params["width"] * params["height"] / 1e6
+    if mp > 1.5:
+        warning(f"{params['width']}x{params['height']} = {mp:.2f} Мп — риск OOM на декоде")
 
 
 def _is_converter_cache(entry: dict) -> bool:
@@ -212,7 +217,7 @@ def select_item(items: list, label: str, size_unit: str = "GB") -> int:
     size_unit: 'GB' для моделей, 'MB' для конфигов."""
     print(f"\n[>] {label}:")
     for i, item in enumerate(items):
-        if isinstance(item, tuple) and len(item) >= 2:
+        if isinstance(item, tuple) and len(item) >= 3:
             m = item[0]
             entry = item[2]
             size = entry.get("disk_gb", m.stat().st_size / 1024**3)
@@ -262,6 +267,15 @@ def ask_line(prompt: str = "") -> str:
         return ""
 
 
+def ask_repeat(prompt: str) -> str:
+    """Enter = повтор. EOF/Ctrl-C = выход, а не бесконечный цикл."""
+    try:
+        return input(prompt).strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        warning("stdin закрыт/прервано → возврат в меню")
+        return "0"
+
+
 def ask_int(prompt: str, lo: int, hi: int, tries: int = 3) -> int:
     """Безопасный ввод целого в диапазоне [lo, hi]."""
     for _ in range(tries):
@@ -291,7 +305,7 @@ def ask_choice(prompt: str, allowed: set) -> str:
                 error("stdin не отвечает → возврат в меню без повтора")
                 return "0"
         else:
-            warning(f"Неверный ввод: {choice!r}. Нужно 0 или 1.")
+            warning(f"Неверный ввод: {choice!r}. Нужно одно из: {', '.join(sorted(allowed - {''}))}")
 
 
 def pick_size(params: dict, src: dict, model_type: str = "flux2"):
@@ -360,11 +374,14 @@ def edit_params(params: dict, src: dict, model_type: str = "flux2"):
                 warning("Не число")
         elif c == "e":
             s = ask_line("  seed (None = random): ")
-            params["seed"] = int(s) if s else None
-            src["seed"] = "session"
+            try:
+                params["seed"] = int(s) if s else None
+                src["seed"] = "session"
+            except ValueError:
+                warning("Не число — seed не изменён")
         elif c == "i":
             try:
-                params["num_images"] = int(ask_line("  num_images: "))
+                params["num_images"] = max(1, min(64, int(ask_line("  num_images: "))))
                 src["num_images"] = "session"
             except ValueError:
                 warning("Не число")
@@ -477,6 +494,7 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     gen = model_cache.get(generator_class, app_config, model_path, repo)
 
     while True:
+        warn_size(params)
         try:
             gen.generate(**params, model_name=model_type)
             session_store.save(model_path.name, params)
@@ -485,8 +503,12 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
             import traceback
             traceback.print_exc()
 
-        print("\n  Enter — повтор · e — параметры · r — размер · w — в конфиг · 0 — выход")
-        c = ask_line("  > ").lower()
+        seeds_used = getattr(gen, "last_seeds", [])
+        if seeds_used:
+            info(f"Seeds: {seeds_used}")
+
+        print("\n  Enter — повтор · e — параметры · r — размер · k — закрепить seed · w — в конфиг · 0 — выход")
+        c = ask_repeat("  > ")
         if c == "0":
             session_store.save(model_path.name, params)
             success("Возврат в главное меню (generator остаётся в кэше).")
@@ -495,6 +517,13 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
             pick_size(params, src, detector_type)
         elif c == "e":
             edit_params(params, src, detector_type)
+        elif c == "k":
+            if seeds_used:
+                params["seed"] = seeds_used[0]
+                src["seed"] = "session"
+                success(f"Seed закреплён: {params['seed']}")
+            else:
+                warning("Нет сохранённых зёрен")
         elif c == "w":
             app_config.raw_config["generation"].update(params)
             Path(config_path).write_text(
@@ -602,7 +631,11 @@ def main():
         print(f"  {Colors.BOLD}{Colors.WHITE}9{Colors.RESET} - Выход")
         print()
         separator()
-        choice = input("  Ваш выбор: ").strip()
+        try:
+            choice = input("  Ваш выбор: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            success("Выход.")
+            break
 
         if choice == "1":
             run_model_single("FLUX 2", "flux2", Flux2Generator, 20, 3.5)
