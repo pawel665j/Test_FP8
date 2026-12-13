@@ -6,6 +6,7 @@ Turbo: 8 steps, CFG 0.0, mu=1.15.  Raw/Base: 28 steps, CFG 4.5.
 """
 import gc
 import random
+import time
 import torch
 from pathlib import Path
 
@@ -30,6 +31,10 @@ class KreaGenerator:
         self._device_0 = "cuda:0"
         self._device_1 = "cuda:1"
         self._blackwell = None
+
+        self._te_parked = False
+        self._lat_sink = None
+        self._lat_meta = {}
 
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         configure(self.cfg.get("performance", {}), str(self._models_dir))
@@ -116,15 +121,11 @@ class KreaGenerator:
         vae.enable_slicing()
         if mc.get("vae_tiling", False):
             vae.enable_tiling()
+        info(f"VAE tiling: use_tiling={getattr(vae, 'use_tiling', None)}, "
+             f"tile_latent_min={getattr(vae, 'tile_latent_min_size', None)}")
         _dec = vae.decode
-        def _decode(z, *a, **kw):
-            out = _dec(z.to(self._device_1), *a, **kw)
-            if isinstance(out, tuple):
-                return (out[0].to(self._device_0),) + out[1:]
-            out.sample = out.sample.to(self._device_0)
-            return out
-        vae.decode = _decode
-        success("VAE on GPU 1")
+        vae.decode = lambda z, *a, **kw: self._decode_safe(vae, _dec, z, *a, **kw)
+        success("VAE on GPU 1 (декод с фолбэком)")
 
         # --- GPU 1: Qwen3-VL-4B (BF16 ~8 ГБ влезает) ---
         info("Loading Qwen3-VL-4B on GPU 1...")
@@ -160,6 +161,65 @@ class KreaGenerator:
         self._report_vram()
         return pipe
 
+    def _te_to_cpu(self):
+        """Декоду TE не нужен — отдаём ему всю GPU1."""
+        if self._te_parked or self._pipe is None:
+            return
+        self._pipe.text_encoder.to("cpu")
+        self._te_parked = True
+        gc.collect(); torch.cuda.empty_cache()
+        info("TE: GPU1 → RAM, декод получает всю карту")
+
+    def _te_to_gpu(self):
+        if not self._te_parked or self._pipe is None:
+            return
+        self._pipe.text_encoder.to(self._device_1)
+        self._te_parked = False
+        info("TE: RAM → GPU1")
+
+    def _decode_safe(self, vae, orig, z, *a, **kw):
+        """Латенты на диск ДО декода. GPU1 → GPU1 без TE → CPU."""
+        if self._lat_sink is not None:
+            try:
+                torch.save({"latents": z.detach().to("cpu"), **self._lat_meta}, self._lat_sink)
+                info(f"латенты → {Path(self._lat_sink).name} "
+                     f"({z.numel() * z.element_size() / 1024**2:.1f} МБ)")
+            except Exception as e:
+                warning(f"латенты не сохранены: {e}")
+            self._lat_sink = None
+
+        mp = self._lat_meta.get("width", 0) * self._lat_meta.get("height", 0) / 1e6
+        attempts = [(self._device_1, True), ("cpu", True)] if mp > 2.0 else \
+                   [(self._device_1, False), (self._device_1, True), ("cpu", True)]
+        last = None
+        for dev, park in attempts:
+            try:
+                if park:
+                    self._te_to_cpu()
+                if hasattr(vae, "clear_cache"):
+                    vae.clear_cache()
+                if str(vae.device) != dev:
+                    vae.to(dev)
+                if dev == "cpu":
+                    warning("декод на CPU — медленно, но картинка будет")
+                else:
+                    info(f"декод на {dev}: свободно "
+                         f"{torch.cuda.mem_get_info(dev)[0] / 1024**3:.1f} GiB")
+                out = orig(z.to(dev), *a, **kw)
+                if isinstance(out, tuple):
+                    return (out[0].to(self._device_0),) + out[1:]
+                out.sample = out.sample.to(self._device_0)
+                return out
+            except Exception as e:
+                if "out of memory" not in str(e).lower():
+                    raise
+                last = e
+                warning(f"декод на {dev} (TE в RAM={park}): OOM → следующий вариант")
+                if hasattr(vae, "clear_cache"):
+                    vae.clear_cache()
+                torch.cuda.empty_cache()
+        raise RuntimeError("декод не удался ни на одном устройстве") from last
+
     def generate(self, prompt, negative_prompt="", width=1024, height=1024, num_steps=8,
                  guidance_scale=0.0, num_images=1, seed=None, model_name="KREA2", **kwargs):
         section("KREA 2 GENERATION", "🔥")
@@ -183,6 +243,7 @@ class KreaGenerator:
             t0 = torch.cuda.Event(enable_timing=True); t1 = torch.cuda.Event(enable_timing=True)
             t0.record()
             with torch.inference_mode():
+                self._te_to_gpu()
                 gen = torch.Generator(device=self._device_0).manual_seed(current_seed)
                 pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1))
                 pe, pm = pe.to(self._device_0, torch.bfloat16), pm.to(self._device_0)
@@ -190,6 +251,11 @@ class KreaGenerator:
                 if guidance_scale > 0 and negative_prompt:
                     npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1))
                     npe, npm = npe.to(self._device_0, torch.bfloat16), npm.to(self._device_0)
+                self._lat_sink = out_dir / f"{time.strftime('%H%M%S')}_{current_seed}_lat.pt"
+                self._lat_meta = dict(seed=current_seed, width=width, height=height,
+                                      prompt=prompt, negative_prompt=negative_prompt or "",
+                                      num_steps=num_steps, guidance_scale=guidance_scale,
+                                      model=self._model_filename)
                 result = pipe(
                     prompt=None, prompt_embeds=pe, prompt_embeds_mask=pm,
                     negative_prompt_embeds=npe, negative_prompt_embeds_mask=npm,
@@ -238,6 +304,7 @@ class KreaGenerator:
         self._pipe = None
         self._loaded = False
         self._parked = False
+        self._te_parked = False
         gc.collect(); torch.cuda.empty_cache()
         section("UNLOAD COMPLETE", "✅")
         info("VRAM cleared")
