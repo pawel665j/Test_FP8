@@ -618,6 +618,20 @@ def main():
     set_models_dir(str(SESSION_MODEL_DIR))
     auto_create_configs_for_folder(str(SESSION_MODEL_DIR))
 
+    # ── WEB UI после выбора папки. Откат: удалить блок ИЛИ удалить ui_simple.py ──
+    _ui = Path(__file__).resolve().parent / "ui_simple.py"
+    if _ui.is_file():
+        import subprocess
+        success(f"Выбор сделан: {SESSION_MODEL_DIR}")
+        info("Переходим в UI: http://127.0.0.1:7862 — браузер откроется сам, Ctrl+C здесь = выход")
+        _p = subprocess.Popen([sys.executable, str(_ui), "--folder", str(SESSION_MODEL_DIR)])
+        try:
+            _p.wait()
+        except KeyboardInterrupt:
+            pass
+        return
+    # ── ui_simple.py удалён → ниже штатная консоль, как раньше ──
+
     while True:
         # Кэш probe уже заполнен при входе в папку, не пересканируем
         print()

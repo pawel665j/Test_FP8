@@ -24,6 +24,11 @@ Thumbs.db
 # Logs
 *.log
 
+# Runtime files (generated at startup)
+.deps_ok.json
+.session_params.json
+.model_history.json
+
 # Sample/reference scripts (not core)
 # samples/
 
