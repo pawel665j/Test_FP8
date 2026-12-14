@@ -27,6 +27,11 @@ os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
 os.environ["NO_PROXY"] = os.environ.get("NO_PROXY", "") + ",localhost,127.0.0.1"
 os.environ["no_proxy"] = os.environ["NO_PROXY"]
 
+# ═══════════════════════════════════════════════════════════════
+# ВАЖНО: Строго ДО импорта torch и любых библиотек, его тянущих!
+# ═══════════════════════════════════════════════════════════════
+os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:False"
+
 # ── Папка из консоли: python ui_simple.py --folder S:/test/models ──────────────
 FOLDER_OVERRIDE = None
 for _i, _a in enumerate(sys.argv):
@@ -187,7 +192,10 @@ def _vram_line():
         parts = []
         for i in range(torch.cuda.device_count()):
             free, total = torch.cuda.mem_get_info(i)
-            parts.append(f"GPU{i} {(total - free) / 2**30:.1f}/{total / 2**30:.0f} GB")
+            a = torch.cuda.memory_allocated(i) / 2**30
+            r = torch.cuda.memory_reserved(i) / 2**30
+            parts.append(f"GPU{i} {(total - free) / 2**30:.1f}/{total / 2**30:.0f} "
+                         f"(alloc {a:.1f} / res {r:.1f})")
         return " · ".join(parts)
     except Exception:
         return ""
@@ -228,14 +236,54 @@ _GEN = {"key": None, "gen": None}
 
 
 def _drop_gen():
-    g = _GEN["gen"]
+    # 1. Извлекаем и удаляем ссылку на генератор из глобального кэша
+    g = _GEN.pop("gen", None)
     if g is not None:
         try:
+            # Явно чистим кэш эмбедов (они на GPU) ДО вызова unload
+            if hasattr(g, "_embed_cache"):
+                g._embed_cache.clear()
+            # Штатный unload генератора (обнуляет _pipe и т.д.)
             g.unload()
         except Exception:
             pass
+        # Принудительно удаляем сам объект, чтобы снять все скрытые ссылки на VAE
+        del g
+
     _GEN["key"] = None
-    _GEN["gen"] = None
+
+    # 2. Полный сброс кэша загрузчиков (там может застревать VAE/TE от прошлых загрузок)
+    try:
+        from model_cache import _LOADER_CACHE
+        for loader in list(_LOADER_CACHE.values()):
+            try:
+                loader.unload()
+            except Exception:
+                pass
+        _LOADER_CACHE.clear()
+    except Exception:
+        pass
+
+    # 3. Агрессивная сборка мусора и синхронизация CUDA перед очисткой кэша аллокатора
+    import gc
+    import torch
+    gc.collect()
+    torch.cuda.synchronize()  # Ждём завершения всех операций на GPU
+    torch.cuda.empty_cache()  # Теперь безопасно отдаём память обратно системе
+
+
+def _release_transient():
+    """После генерации: снять feat_cache VAE (живые тензоры) + резерв аллокатора.
+    Веса DiT/VAE остаются в кэше — повтор без перезагрузки."""
+    g = _GEN.get("gen")
+    pipe = getattr(g, "_pipe", None) if g is not None else None
+    vae = getattr(pipe, "vae", None) if pipe is not None else None
+    if vae is not None and hasattr(vae, "clear_cache"):
+        try:
+            vae.clear_cache()          # Qwen-Image VAE держит feat_cache между декодами
+        except Exception:
+            pass
+    torch.cuda.empty_cache()           # отдать зарезервированные, но свободные блоки
 
 
 def _get_gen(key, cls, app_config):
@@ -313,7 +361,8 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
                 st["seeds"] = [int(s) for s in (getattr(gen, "last_seeds", []) or [])]
         except Exception as e:
             st["err"] = f"{e}\n{traceback.format_exc()}"
-            _drop_gen()                      # после сбоя кэш не держим
+            # _drop_gen() НЕ здесь: e.__traceback__ держит pipe/VAE → память не уйдёт.
+            # Вызовем после th.join(), когда traceback мёртв.
         finally:
             st["done"] = True
 
@@ -341,15 +390,17 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
     log = buf.getvalue()
 
     if st["err"]:
+        _drop_gen()                    # traceback уже освобождён → unload реально чистит
         yield _err("Генерация упала — подробности в логе.", log + "\n" + st["err"]); return
     paths = [p for p in st["paths"] if Path(p).is_file()]
     seeds = st["seeds"] or [sd]
     if not paths:
         yield _err("generate() вернул пустой список (лимит размера / нет кадров).", log); return
 
+    _release_transient()               # feat_cache VAE + резерв → VRAM в простое = только веса
     info = info_html(model_name, mtype, w, h, steps, cfg_s, seeds, dt, cfg_path.name,
                      prompt, neg or "", paths, log, note)
-    yield (progress_html(100, "Готово", f"{dt:.1f}s · {len(paths)} кадр(ов)", "ok"),
+    yield (progress_html(100, "Готово", f"{dt:.1f}s · {len(paths)} кадр(ов) · {_vram_line()}", "ok"),
            gr.update(value=paths[0]),
            gr.update(value=paths, visible=len(paths) > 1),
            info, seeds[0], gr.update(), gr.update(), gr.update())
