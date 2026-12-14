@@ -17,7 +17,7 @@ uv venv .venv
 .venv\Scripts\python.exe main_menu.py
 
 # Web UI (опционально)
-.venv\Scripts\python.exe ui_gradio.py   → http://127.0.0.1:7861
+.venv\Scripts\python.exe ui_simple.py --folder S:/test/models   → http://127.0.0.1:7862
 ```
 
 **При первом запуске `main_menu.py` автоматически:**
@@ -76,7 +76,7 @@ S:/test/
 ├── main_menu.py          # Главное меню + авто-установка зависимостей
 ├── main_utils.py         # CUDA detection, GPU info, venv creation
 ├── run.bat               # Стартовый скрипт (создаёт .venv)
-├── ui_gradio.py          # Web UI (Gradio) → http://127.0.0.1:7861
+├── ui_simple.py          # Web UI (Gradio) → http://127.0.0.1:7862
 ├── generator.py          # Базовый генератор (SD 1.5 / SDXL)
 ├── flux2_generator.py    # FLUX.2 Klein pipeline (2x GPU)
 ├── krea_generator.py     # Krea2 Turbo pipeline (2x GPU)
@@ -140,10 +140,12 @@ S:/test/
 ### Web UI
 
 ```powershell
-.venv\Scripts\python.exe ui_gradio.py
+.venv\Scripts\python.exe ui_simple.py --folder S:/test/models
 ```
 
-Открывает Gradio UI на `http://127.0.0.1:7861`.
+Открывает Gradio UI на `http://127.0.0.1:7862`.
+- Автопереход из консоли (main_menu.py) после выбора папки
+- Выбор модели из папки, параметры только в памяти
 - Выбор модели из папки
 - Настройка параметров (prompt, CFG, steps, seed, размер)
 - Генерация с live-превью
