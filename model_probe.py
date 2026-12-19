@@ -556,6 +556,20 @@ def probe_gpu(device: str) -> dict:
         except Exception as e:
             tests["nvfp4_block16"] = f"{type(e).__name__}: {str(e)[:120]}"
 
+    # MXFP8 block32 probe (E8M0 scales)
+    e8m0 = getattr(torch, "float8_e8m0fnu", None)
+    tests["has_scaled_mm_v2"] = hasattr(torch, "_scaled_mm_v2")
+    if e8m0 is not None:
+        try:
+            a8 = (torch.randn(M, K, device=device) / 8).to(torch.float8_e4m3fn)
+            b8 = (torch.randn(N, K, device=device) / 8).to(torch.float8_e4m3fn)
+            sa = torch.full((M, K // 32), 127, device=device, dtype=torch.uint8).view(e8m0)
+            sb = torch.full((N, K // 32), 127, device=device, dtype=torch.uint8).view(e8m0)
+            torch._scaled_mm(a8, b8.t(), scale_a=sa, scale_b=sb, out_dtype=torch.bfloat16)
+            tests["mxfp8_block32_TN"] = "OK"
+        except Exception as e:
+            tests["mxfp8_block32_TN"] = f"{type(e).__name__}: {str(e)[:160]}"
+
     return {
         "torch": torch.__version__,
         "gpu": torch.cuda.get_device_name(device),
