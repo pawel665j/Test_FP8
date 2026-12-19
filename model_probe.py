@@ -136,10 +136,10 @@ RULES = [
          all=("pixel_embedder.", "adaLN_modulation"),
          none=()),
 
-    # ---- Moss (moss_) ----
+    # ---- Moss (moss_ или layers.) ----
     dict(id="moss", priority=75,
-         all=("moss_",),
-         none=()),
+         all=("layers.",),
+         none=("double_blocks.", "double_stream_modulation", "txtfusion.")),
 
     # ---- Fibo (fibo + bria) ----
     dict(id="fibo", priority=75,
