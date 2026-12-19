@@ -3,8 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).parent.resolve()
-CONFIGS_DIR = PROJECT_ROOT / "configs"
+from config_loader import CONFIGS_DIR
 CONVERTED_SUBDIR = "_converted"
 
 DEFAULT_PROMPTS = {
@@ -107,7 +106,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
     known = model_type in ("flux2", "krea2")
     return {
         "_comment": f"{model_type} / {variant(model_type, p.name)} — авто-конфиг",
-        "devices": {"generation": "cuda:0", "upscale": "cuda:0"},
+        "devices": {"generation": "cuda:0"},
         "model": {
             "models_dir": str(p.parent), "model_filename": p.name,
             "torch_dtype": "bfloat16" if known else "float16",
@@ -123,8 +122,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
         # Справочная секция: генератор её НЕ читает.
         # Реальный шедулер — FlowMatchEulerDiscrete из HF-репо + динамический mu.
         "scheduler": {
-            "type": "FlowMatchEulerDiscreteScheduler" if known else "DPMSolverMultistepScheduler",
-            "use_karras_sigmas": not known,
+            "type": "FlowMatchEulerDiscreteScheduler",
             "use_dynamic_shifting": known,
             "_note": "informational only",
         },

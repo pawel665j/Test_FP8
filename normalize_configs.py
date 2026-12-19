@@ -10,67 +10,11 @@ sys.stdout.reconfigure(encoding="utf-8")
 from collections import OrderedDict
 from typing import Any
 
-PROJECT_ROOT = Path(__file__).parent.resolve()
-CONFIGS_DIR = PROJECT_ROOT / "configs"
+from config_loader import CONFIGS_DIR
+
 BASE_CONFIGS_DIR = CONFIGS_DIR / "base"
 
 DEFAULT_MODELS_DIR = os.environ.get("SD_MODELS_DIR", "S:/test/models/checkpoints")
-
-TEMPLATE = {
-    "model": {
-        "models_dir": DEFAULT_MODELS_DIR,
-        "model_filename": "",
-        "torch_dtype": "float16",
-        "force_fp32": False,
-        "use_safetensors": True,
-        "add_watermark": False,
-    },
-    "generation": {
-        "prompt": "",
-        "negative_prompt": "",
-        "width": 512,
-        "height": 768,
-        "num_steps": 28,
-        "guidance_scale": 5.5,
-        "num_images": 1,
-        "seed": None,
-    },
-    "scheduler": {
-        "type": "DPMSolverMultistepScheduler",
-        "algorithm_type": "sde-dpmsolver++",
-        "use_karras_sigmas": True,
-        "solver_order": 2,
-        "clip_skip": 1,
-    },
-    "output": {
-        "output_dir": "S:/test/output",
-        "format": "PNG",
-        "quality": 100,
-    },
-    "performance": {
-        "enable_xformers": False,
-        "enable_vae_slicing": True,
-        "enable_vae_tiling": False,
-        "enable_attention_slicing": True,
-        "enable_cpu_offload": False,
-        "enable_model_cpu_offload": False,
-    },
-    "presets_file": "",
-    "upscale": {
-        "enabled": False,
-        "scale": 2,
-        "tile_pad": 128,
-        "parallel": True,
-        "type": "model",
-        "denoise_strength": 0.32,
-        "num_steps": 24,
-        "guidance_scale": 5.5,
-        "tile_width": 512,
-        "tile_height": 768,
-        "offload_mode": "none",
-        "enable_xformers": False,
-    },
-}
 
 # === FUNCTIONS ===
 
@@ -115,6 +59,7 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
     folder_path = Path(folder)
     if not folder_path.is_dir():
         return []
+    CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
 
     created_configs: list[Path] = []
     models = list(folder_path.glob("*.safetensors")) + list(folder_path.glob("*.ckpt"))
@@ -158,7 +103,7 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
                     print(f"[✓] Already OK: {model_path.name}")
 
         except Exception as e:
-            print(f"[!] Error processing {model_path.name}: {e}")
+            print(f"[!] Error processing {model_path.name}: {type(e).__name__}: {e}")
 
     return created_configs
 
@@ -196,7 +141,7 @@ def fix_scheduler() -> list[Path]:
             else:
                 print(f"[✓] {cfg_path.name}: scheduler OK")
         except Exception as e:
-            print(f"[!] {cfg_path.name}: {e}")
+            print(f"[!] {cfg_path.name}: {type(e).__name__}: {e}")
 
     return updated
 
@@ -230,7 +175,7 @@ def fix_output_dirs() -> list[Path]:
             else:
                 print(f"[✓] {cfg_path.name}: output_dir OK")
         except Exception as e:
-            print(f"[!] {cfg_path.name}: {e}")
+            print(f"[!] {cfg_path.name}: {type(e).__name__}: {e}")
 
     return updated
 

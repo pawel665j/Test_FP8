@@ -321,7 +321,11 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         yield _err(f"Файл не найден: {model_path}"); return
     cfg_path = find_cfg(model_name, mtype)
     if cfg_path is None:
-        yield _err("Нет конфига. Запусти консоль (run.bat) один раз — она создаст configs/."); return
+        from normalize_configs import auto_create_configs_for_folder
+        auto_create_configs_for_folder(folder)      # бутстрап модели, не сессии
+        cfg_path = find_cfg(model_name, mtype)
+    if cfg_path is None:
+        yield _err("Конфиг не создался — смотри консоль: [!] Error processing …"); return
     if not (prompt or "").strip():
         yield _err("Пустой промпт."); return
 
