@@ -104,10 +104,8 @@ except ImportError:
     piexif = None
 
 KREA_MAX_MP = float(getattr(KreaGenerator, "MAX_MP", 3.63))   # лимит из krea_generator.py
-DEFAULTS = {
-    "flux2": dict(w=832,  h=1216, steps=28, cfg=3.5, neg=True),
-    "krea2": dict(w=1024, h=1024, steps=8,  cfg=0.0, neg=False),
-}
+from config_defaults import PRESETS
+NEG_VISIBLE = {"flux2": True, "krea2": False}
 ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
 
@@ -613,11 +611,11 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
         return gr.update(choices=names, value=(names or [None])[0]), msg
 
     def on_type(mt, f):
-        d = DEFAULTS[mt]
+        p = PRESETS.get(mt, PRESETS["other"])
         names, msg = list_models(f, mt)
         return (gr.update(choices=names, value=(names or [None])[0]), msg,
-                d["steps"], d["cfg"], gr.update(visible=d["neg"]),
-                d["w"], d["h"], mp_text(d["w"], d["h"], mt))
+                p["num_steps"], p["guidance_scale"], gr.update(visible=NEG_VISIBLE.get(mt, False)),
+                p["width"], p["height"], mp_text(p["width"], p["height"], mt))
 
     def on_model(name, mt):
         if not name:
