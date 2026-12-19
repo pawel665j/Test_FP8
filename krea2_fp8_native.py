@@ -138,17 +138,9 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     from diffusers import Krea2Transformer2DModel
     p = Path(model_path)
     hdr = _header(p)
-    need = 0
-    for k, v in hdr.items():
-        if k == "__metadata__" or k.endswith(W_SCALE + A_SCALE):
-            continue
-        n, b = math.prod(v["shape"]), BYTES.get(v["dtype"], 2)
-        if b == 1 and k.endswith(".weight"):
-            base = k[:-7]
-            sc = next((hdr[base + s] for s in W_SCALE if base + s in hdr), None)
-            if sc is None or sc["shape"] != []:    # naked / per-channel → станет bf16
-                b = 2
-        need += n * b
+    need = sum(math.prod(v["shape"]) * BYTES.get(v["dtype"], 2)
+               for k, v in hdr.items()
+               if k != "__metadata__" and not k.endswith(W_SCALE + A_SCALE))
     free, _ = torch.cuda.mem_get_info(dev0)
     if need + 0.3 * 1024**3 > free:
         raise RuntimeError(f"веса {need/1024**3:.2f} GiB > свободных {free/1024**3:.2f}")
