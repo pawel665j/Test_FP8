@@ -3,7 +3,7 @@ sys.path.insert(0, "S:/test")
 import torch
 from safetensors.torch import load_file
 
-sd = load_file(r"S:\SD_paint\stable-diffusion-webui-50XX-main\models\Stable-diffusion\flux-2-klein-base-9b-fp8.safetensors")
+sd = load_file(r"S:\test\models\checkpoints\flux-2-klein-base-9b-fp8.safetensors")
 
 # Берём реальный FP8 вес + scale
 fp8_key = "double_blocks.0.img_mlp.0.weight"
