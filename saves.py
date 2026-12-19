@@ -72,12 +72,12 @@ class ImageSaver:
         is_sdxl: bool = False,
     ) -> Path:
         """Сохраняет изображение с метаданными. Возвращает путь к файлу."""
-        timestamp = datetime.now().strftime("%H%M%S")
+        timestamp = datetime.now().strftime("%d%m%y_%H%M")
         seed_short = str(seed)[:6]
         suffix = "_xl" if is_sdxl else ""
         ext_map = {"JPEG": ".jpeg", "JPG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
         ext = ext_map.get(self.fmt, ".png")
-        output_path = self._unique_path(f"{timestamp}_{seed_short}{suffix}", ext)
+        output_path = self._unique_path(f"{timestamp}{suffix}", ext)
 
         sd_metadata = (
             f"{prompt}\n"

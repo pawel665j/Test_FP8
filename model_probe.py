@@ -243,6 +243,61 @@ QUANT_DTYPES = {
 
 SCALE_HINTS = ("scale_weight", "weight_scale", "scaled_fp8", "input_scale", "scale")
 
+# ============================================================================
+# Quant passport — recipe detection from header keys/dtypes
+# ============================================================================
+
+QUANT_SUFFIXES = ("weight_scale_2", "weight_scale", "scale_weight", "weight_packed",
+                  "nested_absmax", "quant_map", "absmax", "scales", "weight", "bias")
+
+
+def _split_suffix(name: str):
+    for s in QUANT_SUFFIXES:
+        if name.endswith("." + s):
+            return name[: -len(s) - 1], s
+    return name, None
+
+
+def quant_passport(hdr: dict) -> dict:
+    """Рецепт по (dtype веса, суффиксы, ФОРМА скейла). Только заголовок."""
+    groups = {}
+    for name, t in hdr.items():
+        if not isinstance(t, dict) or "shape" not in t:
+            continue
+        base, suf = _split_suffix(name)
+        if suf:
+            groups.setdefault(base, {})[suf] = (t["dtype"], t["shape"])
+
+    recipes, examples = Counter(), {}
+    for base, g in groups.items():
+        w = g.get("weight") or g.get("weight_packed")
+        if not w:
+            continue
+        dt, shape = w
+        s = g.get("weight_scale") or g.get("scale_weight") or g.get("scales")
+        s2 = g.get("weight_scale_2")
+        if "absmax" in g or "quant_map" in g:
+            r = "nf4_bnb"
+        elif dt == "U8" and s and s2:
+            r = "nvfp4"
+        elif s and len(s[1]) == 2 and len(shape) == 2 and s[1][1]:
+            k_w = shape[1] * (2 if dt == "U8" else 1)
+            ratio = round(k_w / s[1][1], 2)
+            r = ("mx_block32" if ratio >= 32 else "block16" if ratio >= 16
+                 else "rowwise" if ratio == 1 else f"block{ratio:g}")
+        elif dt.startswith("F8") and s:
+            r = "fp8_tensorwise"
+        elif dt.startswith("F8"):
+            r = "fp8_noscale"
+        else:
+            r = f"plain_{dt}"
+        recipes[r] += 1
+        examples.setdefault(r, {"key": base, "weight": [dt, shape],
+                                "scale": list(s) if s else None,
+                                "scale_2": list(s2) if s2 else None})
+    return {"recipes": dict(recipes), "examples": examples,
+            "comfy_quant": sum(1 for k in hdr if k.endswith(".comfy_quant"))}
+
 
 def detect_quant_from_header(hdr: dict) -> Optional[str]:
     """Определяет квантизацию по dtype тензоров в заголовке.
@@ -446,6 +501,7 @@ def _enrich_entry(entry: dict, path: Path, hdr: dict, meta: dict) -> None:
             "suffixes_count": len(suffixes),
             "evidence": _build_evidence(suffixes, shapes, model_type, source),
         })
+        entry["quant_passport"] = quant_passport(hdr)
     except Exception as e:
         entry["detect_error"] = f"{type(e).__name__}: {str(e)[:160]}"
 
@@ -484,6 +540,22 @@ def probe_gpu(device: str) -> dict:
                     scale_b=torch.ones(1, N, device=device))
     run("tensorwise_bias", scale_a=one, scale_b=one,
         bias=torch.zeros(N, device=device, dtype=torch.bfloat16))
+
+    # Block-scaled NVFP4 probe (sm_120 Blackwell)
+    fp4 = getattr(torch, "float4_e2m1fn_x2", None)
+    tests["has_float4_e2m1fn_x2"] = fp4 is not None
+    tests["has_float8_e8m0fnu"] = hasattr(torch, "float8_e8m0fnu")
+    if fp4 is not None:
+        try:
+            a4 = torch.randint(0, 255, (M, K // 2), device=device, dtype=torch.uint8).view(fp4)
+            b4 = torch.randint(0, 255, (N, K // 2), device=device, dtype=torch.uint8).view(fp4)
+            sa = torch.ones(M, K // 16, device=device, dtype=torch.float8_e4m3fn)
+            sb = torch.ones(N, K // 16, device=device, dtype=torch.float8_e4m3fn)
+            torch._scaled_mm(a4, b4.t(), scale_a=sa, scale_b=sb, out_dtype=torch.bfloat16)
+            tests["nvfp4_block16"] = "OK"
+        except Exception as e:
+            tests["nvfp4_block16"] = f"{type(e).__name__}: {str(e)[:120]}"
+
     return {
         "torch": torch.__version__,
         "gpu": torch.cuda.get_device_name(device),

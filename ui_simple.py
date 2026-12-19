@@ -571,7 +571,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
                 reuse = gr.Button("♻️", scale=0, min_width=50)
             with gr.Row():
                 steps = gr.Slider(1, 100, 28, step=1, label="Steps")
-                num_images = gr.Slider(1, 4, 1, step=1, label="num_images")
+                num_images = gr.Slider(1, 8, 1, step=1, label="num_images")
             cfg_s = gr.Slider(0, 20, 3.5, step=0.1, label="CFG")
             with gr.Row():
                 w = gr.Slider(512, 4096, 832, step=64, label="Ширина (×64)")
