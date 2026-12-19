@@ -114,8 +114,9 @@ class KreaGenerator:
             self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
             w8a8=bool(mc.get("w8a8", True)),
             blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
-        success(f"Transformer: {rep['storage_gib']} GiB fp8 | W8A8={rep['w8a8']} | "
-                f"reshape={rep['reshaped']} | bit-exact={rep['bitexact']}")
+        success(f"Transformer: {rep['storage_gib']} GiB | W8A8={rep['w8a8']} | "
+                f"sensitive→bf16={rep['sensitive']} | per-channel→bf16={rep['deq']} | "
+                f"bit-exact={rep['bitexact']}")
 
         # --- GPU 1: Qwen-Image VAE (декод латентов) ---
         info("Loading Qwen-Image VAE on GPU 1...")

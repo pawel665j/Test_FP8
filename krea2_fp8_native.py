@@ -1,5 +1,16 @@
 r"""Krea2 single-file: хранение как в файле, счёт W8A8 tensorwise.
-Ноль реквантизации, ноль файлов на диск, ноль новых пакетов."""
+Ноль реквантизации, ноль файлов на диск, ноль новых пакетов.
+
+QUALITY FIX (возврат к поведению до 0bd3bbe):
+  * SENSITIVE-слои (img_in/txt_in/time_embed/time_mod_proj/final_layer/text_fusion)
+    деквантятся в BF16 при загрузке и считаются обычным nn.Linear.
+    Именно их защищал старый enable_layerwise_casting(skip_modules_pattern=...).
+  * Деквант всегда в FP32 с последующим кастом — как старый convert_krea2_fp8_to_bf16.
+OPT:
+  * Per-channel scaled Linear деквантится ОДИН раз при загрузке (был деквант каждый forward).
+  * Per-row скейлы активаций только на sm90 (Hopper). На Ada rowwise _scaled_mm
+    не поддерживается и может вешать GPU — гейт по capability, без probe на sm89.
+"""
 from __future__ import annotations
 import json, math, re, struct
 from pathlib import Path
@@ -15,6 +26,10 @@ BYTES = {"F64":8,"F32":4,"F16":2,"BF16":2,"I64":8,"I32":4,"I16":2,"I8":1,"U8":1,
          "BOOL":1,"F8_E4M3":1,"F8_E5M2":1}
 MAX8 = 448.0
 _PREFIXES = ("model.diffusion_model.", "diffusion_model.", "model.")
+
+# Слои из старого skip_modules_pattern. norm/scale_shift — не Linear, им патч не грозит.
+SENSITIVE = ("img_in.", "txt_in.", "time_embed.", "time_mod_proj.",
+             "final_layer.", "text_fusion.")
 
 def _norm(k: str) -> str:
     for p in _PREFIXES:
@@ -32,7 +47,7 @@ def rename_krea2_raw_to_diffusers(sd: dict) -> dict:
            "txtfusion.":"text_fusion."}
     out = {}
     for k, v in sd.items():
-        nk = _norm(k)          
+        nk = _norm(k)
         for a, b in top.items():
             if nk.startswith(a):
                 nk = b + nk[len(a):]; break
@@ -69,22 +84,24 @@ def _assign(net, key, t):
         setattr(m, n, torch.nn.Parameter(t, requires_grad=False))
     return m
 
-def _install(m, scale, w8a8):
-    """True = веса изменены при загрузке (деквант в bf16)."""
-    if not (bool(w8a8) and scale is not None and scale.numel() == 1):
-        # naked / per-channel / w8a8=False: деквант ОДИН раз здесь, а не в каждом fwd.
-        # forward остаётся штатным nn.Linear.
-        w = m.weight.data
-        if w.dtype in LOW:
-            wq = w.to(torch.bfloat16)
-            if scale is not None:
-                wq.mul_(scale)                     # fp32-скейл, без full-size fp32 копии
-            m.weight = torch.nn.Parameter(wq, requires_grad=False)
-        m.register_buffer("_k2_scale", None)
-        m._k2_w8a8 = False
+def _probe_rowwise(dev: str) -> bool:
+    # Rowwise _scaled_mm — Hopper-only. На sm89/sm120 НЕ пробуем даже раз:
+    # на SM89 такой вызов способен подвесить GPU (torch 2.11), а не бросить исключение.
+    if torch.cuda.get_device_capability(dev)[0] != 9:
+        return False
+    try:
+        a = torch.randn(64, 64, device=dev, dtype=torch.bfloat16).to(torch.float8_e4m3fn)
+        sa = torch.ones(64, 1, device=dev)
+        sb = torch.ones(1, 1, device=dev)
+        torch._scaled_mm(a, a.t(), scale_a=sa, scale_b=sb, out_dtype=torch.bfloat16)
         return True
+    except Exception:
+        return False
+
+def _install(m, scale, w8a8, rowwise=False):
     m.register_buffer("_k2_scale", scale)
-    m._k2_w8a8 = True
+    m._k2_w8a8 = bool(w8a8) and scale is not None and scale.numel() == 1
+    m._k2_rows = bool(rowwise)
     def fwd(x):
         w, sc = m.weight, m._k2_scale
         dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
@@ -92,14 +109,20 @@ def _install(m, scale, w8a8):
             try:
                 x2 = x.reshape(-1, w.shape[1])
                 if not x2.is_contiguous(): x2 = x2.contiguous()
-                # aminmax — один проход, без alloc 113 МБ на каждый Linear.
-                # 1% запас заменяет clamp-проход: (1.0/sa) округляется в bf16 с ошибкой до 0.4% →
-                # максимальный элемент может стать 448.9, каст в e4m3 на переполнении даёт NaN.
-                mn, mx = x2.aminmax()
-                amax = torch.maximum(mn.abs(), mx.abs()).float()
-                sa = (amax * (1.01 / MAX8)).clamp_min(1e-12).reshape(1)
-                x8 = x2.mul((1.0 / sa).to(x2.dtype)).to(torch.float8_e4m3fn)
-                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=sc.reshape(1),
+                if m._k2_rows:
+                    # per-row: выброс одного токена не плющит весь тензор (только sm90)
+                    sa = (x2.abs().amax(dim=1, keepdim=True).float()
+                          * (1.01 / MAX8)).clamp_min(1e-12)          # [N,1]
+                    x8 = x2.mul(sa.reciprocal().to(dt)).to(torch.float8_e4m3fn)
+                    sb = sc.reshape(1, 1)
+                else:
+                    # tensorwise: aminmax — один проход; 1% запас заменяет clamp
+                    mn, mx = x2.aminmax()
+                    amax = torch.maximum(mn.abs(), mx.abs()).float()
+                    sa = (amax * (1.01 / MAX8)).clamp_min(1e-12).reshape(1)
+                    x8 = x2.mul((1.0 / sa).to(dt)).to(torch.float8_e4m3fn)
+                    sb = sc.reshape(1)
+                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=sb,
                                      out_dtype=dt).reshape(*x.shape[:-1], w.shape[0])
                 return y if m.bias is None else y + m.bias.to(dt)
             except Exception as e:
@@ -108,8 +131,9 @@ def _install(m, scale, w8a8):
                 if not getattr(m, "_k2_err_logged", False):
                     m._k2_err_logged = True
                     print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
-        wq = w.to(dt)
-        if sc is not None: wq = wq * sc.to(dt)
+        # FIX точности: умножаем в FP32, потом каст — как старый конвертер.
+        # Было w.to(dt) * sc.to(dt): скейл округлялся в bf16 → до 0.4% ошибки на слой.
+        wq = (w.float() * sc).to(dt) if sc is not None else w.to(dt)
         b = m.bias
         return F.linear(x, wq, b.to(dt) if b is not None else None)
     m.forward = fwd
@@ -149,6 +173,7 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     s = torch.ones(1, device=dev0)
     torch._scaled_mm(a, a.t(), scale_a=s, scale_b=s, out_dtype=torch.bfloat16)
     del a, s; torch.cuda.empty_cache()
+    rows_ok = {d: _probe_rowwise(d) for d in {dev0, dev1}}
     with torch.device("meta"):
         net = Krea2Transformer2DModel.from_config(cfg)
     exp = dict(net.state_dict())
@@ -156,7 +181,8 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     def dev_of(k):
         m = re.match(r"transformer_blocks\.(\d+)\.", k)
         return dev1 if (m and int(m.group(1)) >= cut) else dev0
-    rep = {"scaled":0, "naked":0, "plain":0, "reshaped":0, "w8a8":0, "bitexact":0}
+    rep = {"scaled":0, "naked":0, "plain":0, "reshaped":0, "w8a8":0, "bitexact":0,
+           "sensitive":0, "deq":0}
     changed = set()
     with safe_open(str(p), framework="pt") as f:
         raw = list(f.keys())
@@ -166,7 +192,6 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
             raise RuntimeError(f"нет {len(missing)}/{len(exp)} ключей; первые: {missing[:8]}")
         for key in exp:
             old = km[key]
-            if old is None: raise RuntimeError(f"нет ключа {key}")
             t = f.get_tensor(old)
             want = tuple(exp[key].shape)
             if tuple(t.shape) != want:
@@ -188,17 +213,29 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
                 rep["plain"] += 1
             d = dev_of(key)
             parent = net.get_submodule(key.rsplit(".", 1)[0]) if "." in key else net
-            if is_low and type(parent) is torch.nn.Linear:
-                _assign(net, key, t.to(d))
-                if _install(parent, scale.to(d) if scale is not None else None, w8a8):
-                    changed.add(key)
-                rep["w8a8"] += parent._k2_w8a8
+            sensitive = key.startswith(SENSITIVE)
+            if is_low and type(parent) is torch.nn.Linear and not sensitive:
+                if scale is not None and scale.numel() == 1 and w8a8:
+                    # быстрый путь: FP8 storage + W8A8 scaled_mm
+                    _assign(net, key, t.to(d))
+                    _install(parent, scale.to(d), True, rows_ok.get(str(d), False))
+                    rep["w8a8"] += 1
+                elif scale is not None:
+                    # OPT: per-channel (или w8a8=false) — деквант ОДИН раз, FP32-математика.
+                    # Раньше per-channel падал в fallback и деквантился КАЖДЫЙ forward.
+                    t = (t.float() * scale).to(torch.bfloat16)
+                    _assign(net, key, t.to(d))
+                    changed.add(key); rep["deq"] += 1
+                else:
+                    # naked fp8 без скейла — совместимость со старым конвертером
+                    _assign(net, key, t.to(d))
+                    _install(parent, None, False)
             else:
                 if is_low:
-                    t = t.to(torch.bfloat16)       # fp8→bf16 точен, 4× копии нет
-                    if scale is not None:
-                        t.mul_(scale)
+                    # FIX: чувствительные слои — BF16 навсегда, обычный nn.Linear.
+                    t = (t.float() * (scale if scale is not None else 1.0)).to(torch.bfloat16)
                     changed.add(key)
+                    if sensitive: rep["sensitive"] += 1
                 _assign(net, key, t.to(d))
         lowk = [k for k in exp if k.endswith(".weight") and k in km and k not in changed
                 and hdr[km[k]]["dtype"].startswith(("F8", "I8"))]
@@ -208,7 +245,7 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
             assert torch.equal(live.view(torch.uint8), disk.view(torch.uint8)), \
                 f"{key}: веса изменены при загрузке"
             rep["bitexact"] += 1
-    # часть чекпойнтов хранит нормы/биасы/таблицы в F32 — приводим к compute dtype
+    # нормы/биасы/таблицы в F32 → compute dtype (биасы sensitive-слоёв тоже сюда попадают)
     n_cast = 0
     for m in net.modules():
         for nm, p in list(m.named_parameters(recurse=False)):
@@ -225,9 +262,9 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     net.eval().requires_grad_(False)
     rep["storage_gib"] = round(sum(q.numel() * q.element_size()
                                    for q in net.parameters()) / 1024**3, 3)
-    print(f"[krea2-native] {rep} | блоков на {dev1}: {len(net.transformer_blocks) - cut}")
+    print(f"[krea2-native] {rep} | блоков на {dev1}: {len(net.transformer_blocks) - cut} | "
+          f"rowwise: {rows_ok}")
     return net, rep
-
 
 def w8a8_report(net):
     mods = [(n, m) for n, m in net.named_modules() if hasattr(m, "_k2_w8a8")]
@@ -235,4 +272,6 @@ def w8a8_report(net):
     return {"installed": len(mods),
             "alive": sum(bool(getattr(m, "_k2_w8a8", False)) for _, m in mods),
             "fallen": len(errs),
+            "mode": "rowwise" if any(getattr(m, "_k2_rows", False) for _, m in mods)
+                    else "tensorwise",
             "first_err": errs[0] if errs else None}
