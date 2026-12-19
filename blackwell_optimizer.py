@@ -124,7 +124,7 @@ class BlackwellOptimizer:
             if amax.item() == 0 or torch.isnan(amax):
                 s = torch.tensor(1.0, device=tensor.device)
             else:
-                s = amax / 448.0
+                s = 448.0 / amax
             return tensor.mul(s).to(self.FP8_E4M3FN)
 
     def apply_fp8_reciprocal(self, tensor: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
@@ -133,7 +133,7 @@ class BlackwellOptimizer:
         scale — это 1/scale для избежания деления.
         """
         fp8 = self.convert_to_fp8(tensor, scale)
-        return fp8.to(tensor.dtype).mul_(scale)
+        return fp8.to(tensor.dtype).div_(scale)
 
     def optimize_model_for_blackwell(self, model: torch.nn.Module):
         """

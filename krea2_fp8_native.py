@@ -70,8 +70,21 @@ def _assign(net, key, t):
     return m
 
 def _install(m, scale, w8a8):
+    """True = веса изменены при загрузке (деквант в bf16)."""
+    if not (bool(w8a8) and scale is not None and scale.numel() == 1):
+        # naked / per-channel / w8a8=False: деквант ОДИН раз здесь, а не в каждом fwd.
+        # forward остаётся штатным nn.Linear.
+        w = m.weight.data
+        if w.dtype in LOW:
+            wq = w.to(torch.bfloat16)
+            if scale is not None:
+                wq.mul_(scale)                     # fp32-скейл, без full-size fp32 копии
+            m.weight = torch.nn.Parameter(wq, requires_grad=False)
+        m.register_buffer("_k2_scale", None)
+        m._k2_w8a8 = False
+        return True
     m.register_buffer("_k2_scale", scale)
-    m._k2_w8a8 = bool(w8a8) and scale is not None and scale.numel() == 1
+    m._k2_w8a8 = True
     def fwd(x):
         w, sc = m.weight, m._k2_scale
         dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
@@ -125,9 +138,17 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     from diffusers import Krea2Transformer2DModel
     p = Path(model_path)
     hdr = _header(p)
-    need = sum(math.prod(v["shape"]) * BYTES.get(v["dtype"], 2)
-               for k, v in hdr.items()
-               if k != "__metadata__" and not k.endswith(W_SCALE + A_SCALE))
+    need = 0
+    for k, v in hdr.items():
+        if k == "__metadata__" or k.endswith(W_SCALE + A_SCALE):
+            continue
+        n, b = math.prod(v["shape"]), BYTES.get(v["dtype"], 2)
+        if b == 1 and k.endswith(".weight"):
+            base = k[:-7]
+            sc = next((hdr[base + s] for s in W_SCALE if base + s in hdr), None)
+            if sc is None or sc["shape"] != []:    # naked / per-channel → станет bf16
+                b = 2
+        need += n * b
     free, _ = torch.cuda.mem_get_info(dev0)
     if need + 0.3 * 1024**3 > free:
         raise RuntimeError(f"веса {need/1024**3:.2f} GiB > свободных {free/1024**3:.2f}")
@@ -177,11 +198,14 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
             parent = net.get_submodule(key.rsplit(".", 1)[0]) if "." in key else net
             if is_low and type(parent) is torch.nn.Linear:
                 _assign(net, key, t.to(d))
-                _install(parent, scale.to(d) if scale is not None else None, w8a8)
+                if _install(parent, scale.to(d) if scale is not None else None, w8a8):
+                    changed.add(key)
                 rep["w8a8"] += parent._k2_w8a8
             else:
                 if is_low:
-                    t = (t.float() * (scale if scale is not None else 1.0)).to(torch.bfloat16)
+                    t = t.to(torch.bfloat16)       # fp8→bf16 точен, 4× копии нет
+                    if scale is not None:
+                        t.mul_(scale)
                     changed.add(key)
                 _assign(net, key, t.to(d))
         lowk = [k for k in exp if k.endswith(".weight") and k in km and k not in changed
