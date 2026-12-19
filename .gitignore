@@ -30,13 +30,13 @@ Thumbs.db
 .model_history.json
 
 # Sample/reference scripts (not core)
-# samples/
+# samples/ — старые, тестовые, прототипы, нереализованные скрипты
+# Не удалять до завершения проекта — используются для референса и планирования
+samples/
 
-<<<<<<< HEAD
 # Config files
 configs/
-=======
+
 # Config files (contents only, keep the folder)
 configs/*.json
 configs/*/*.json
->>>>>>> f8456f5 (.gitignore: ignore configs contents (*.json), keep folder structure)
