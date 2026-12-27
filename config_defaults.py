@@ -19,7 +19,7 @@ PRESETS = {
     "flux2_base":      dict(num_steps=32, guidance_scale=4.0, width=832,  height=1152),
     "flux2_distilled": dict(num_steps=8,  guidance_scale=1.0, width=1024, height=1024),
     "krea2":           dict(num_steps=8,  guidance_scale=0.0, width=832,  height=1216),
-    "other":           dict(num_steps=28, guidance_scale=5.5, width=512,  height=768),
+    "other":           dict(num_steps=28, guidance_scale=5.5, width=832,  height=1152),
 }
 
 PRESET_KEY = {("flux2", "base"): "flux2_base", ("flux2", "distilled"): "flux2_distilled",
