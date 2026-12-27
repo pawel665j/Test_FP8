@@ -15,7 +15,7 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from cpu_workers import configure
-from krea2_fp8_native import load_krea2_native, rename_krea2_raw_to_diffusers
+from krea2_fp8_native import load_krea2_native, restore_devices
 
 
 class KreaGenerator:

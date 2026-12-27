@@ -72,6 +72,17 @@ def _assign(net, key, t):
 def _install(m, scale, w8a8):
     m.register_buffer("_k2_scale", scale)
     m._k2_w8a8 = bool(w8a8) and scale is not None and scale.numel() == 1
+    # w8a8=False — сразу честный plain-путь, никаких try/except на каждом вызове
+    if not m._k2_w8a8:
+        def fwd_plain(x):
+            dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
+            wq = m.weight.to(dt)
+            if m._k2_scale is not None:
+                wq = wq * m._k2_scale.to(dt)
+            b = m.bias
+            return F.linear(x, wq, b.to(dt) if b is not None else None)
+        m.forward = fwd_plain
+        return
     def fwd(x):
         w, sc = m.weight, m._k2_scale
         dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
@@ -86,6 +97,7 @@ def _install(m, scale, w8a8):
                 return y if m.bias is None else y + m.bias.to(dt)
             except Exception as e:
                 m._k2_w8a8 = False
+                m._k2_w8a8_err = f"{type(e).__name__}: {e}"
                 if not getattr(m, "_k2_err_logged", False):
                     m._k2_err_logged = True
                     print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
@@ -154,22 +166,34 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
                 assert t.numel() == math.prod(want), f"{key}: {t.shape} vs {want}"
                 t = t.reshape(want); rep["reshaped"] += 1
             scale = None
-            is_low = key.endswith(".weight") and t.dtype in LOW
+            is_w = key.endswith(".weight")
+            is_low = t.dtype in LOW                    # ← больше не только .weight
+            stem = old[:-7] if is_w else old
             if is_low:
                 for sfx in W_SCALE:
-                    if old[:-7] + sfx in raw:
-                        sc = f.get_tensor(old[:-7] + sfx).float()
-                        if sc.numel() == 1: scale = sc.reshape(())
-                        elif sc.numel() == t.shape[0]: scale = sc.reshape(-1, 1)
-                        elif tuple(sc.shape) == tuple(t.shape): scale = sc
-                        else: raise RuntimeError(f"{key}: форма скейла {tuple(sc.shape)}")
+                    if stem + sfx in raw:
+                        sc = f.get_tensor(stem + sfx).float()
+                        if sc.numel() == 1:
+                            scale = sc.reshape(())
+                        elif sc.numel() == t.shape[0]:
+                            scale = sc.reshape(-1, *([1] * (t.ndim - 1)))
+                        elif tuple(sc.shape) == tuple(t.shape):
+                            scale = sc
+                        else:
+                            raise RuntimeError(f"{key}: форма скейла {tuple(sc.shape)}")
                         break
                 rep["scaled" if scale is not None else "naked"] += 1
+                if not is_w:
+                    rep["nonweight_fp8"] = rep.get("nonweight_fp8", 0) + 1
+                    if scale is None:
+                        rep.setdefault("naked_nonweight", []).append(
+                            (key, round(t.float().abs().max().item(), 3)))
             else:
                 rep["plain"] += 1
+
             d = dev_of(key)
             parent = net.get_submodule(key.rsplit(".", 1)[0]) if "." in key else net
-            if is_low and type(parent) is torch.nn.Linear:
+            if is_low and is_w and type(parent) is torch.nn.Linear:
                 _assign(net, key, t.to(d))
                 _install(parent, scale.to(d) if scale is not None else None, w8a8)
                 rep["w8a8"] += parent._k2_w8a8
@@ -203,6 +227,8 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     net.eval().requires_grad_(False)
     rep["storage_gib"] = round(sum(q.numel() * q.element_size()
                                    for q in net.parameters()) / 1024**3, 3)
+    if rep.get("naked_nonweight"):
+        print(f"[!] fp8 без скейла вне весов: {rep['naked_nonweight'][:5]}")
     print(f"[krea2-native] {rep} | блоков на {dev1}: {len(net.transformer_blocks) - cut}")
     return net, rep
 

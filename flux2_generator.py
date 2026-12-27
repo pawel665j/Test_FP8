@@ -16,7 +16,6 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from convert_fp8_checkpoint import convert_checkpoint
-from safetensors.torch import load_file as safe_load_file, save_file
 from fp8_cast_fixer import fix_fp8_normalization
 from cpu_workers import get_save_pool, configure
 
@@ -53,7 +52,7 @@ class Flux2Generator:
             if (_cand / "model_index.json").exists() or (_cand / "transformer" / "config.json").exists():
                 self._repo = str(_cand)                    # ← локальная папка, приоритет
                 break
-        self._bf16_path = None
+
         configure(self.cfg.get("performance", {}), str(self._models_dir))
 
     def _init_blackwell(self, gpu_id: int):
@@ -106,15 +105,6 @@ class Flux2Generator:
         section("MODEL LOADING", "📦")
         info(f"Model: {self._model_filename} ({model_size:.1f} GB FP8)")
 
-        bf16_filename = self.model_path.name.replace('.safetensors', '_bf16_v2.safetensors')
-        self._bf16_path = self.model_path.parent / bf16_filename
-        if not self._bf16_path.exists():
-            info("Converting FP8 → BF16 (first time)...")
-            bf16_sd = convert_checkpoint(str(self.model_path))
-            save_file(bf16_sd, str(self._bf16_path))
-            del bf16_sd
-        info(f"Using BF16 checkpoint: {self._bf16_path.name}")
-
         try:
             from diffusers import Flux2KleinPipeline, Flux2Transformer2DModel, AutoencoderKLFlux2
             from diffusers.utils import logging as dlogging
@@ -133,10 +123,19 @@ class Flux2Generator:
                     REPO, subfolder="transformer", local_files_only=True,
                 )
 
-            bf16_sd = safe_load_file(str(self._bf16_path))
-            transformer = Flux2Transformer2DModel.from_config(config)
-            transformer.load_state_dict(bf16_sd, strict=True, assign=True)
-            del bf16_sd
+            # meta + assign=True — ноль RAM, ноль файлов на диск
+            t0 = time.perf_counter()
+            sd = convert_checkpoint(str(self.model_path))
+            info(f"Remap FP8→diffusers: {len(sd)} тензоров за {time.perf_counter()-t0:.1f}s")
+
+            with torch.device("meta"):                      # создание модели = 0 RAM
+                transformer = Flux2Transformer2DModel.from_config(config)
+            transformer.load_state_dict(sd, strict=True, assign=True)
+            del sd
+            leftover  = [n for n, p in transformer.named_parameters() if p.device.type == "meta"]
+            leftover += [n for n, b in transformer.named_buffers()    if b.device.type == "meta"]
+            if leftover:
+                raise RuntimeError(f"не покрыто чекпойнтом: {leftover[:8]}")
 
             transformer.enable_layerwise_casting(
                 storage_dtype=torch.float8_e4m3fn,
