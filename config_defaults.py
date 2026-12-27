@@ -118,6 +118,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
             "width": pr["width"], "height": pr["height"],
             "num_steps": pr["num_steps"], "guidance_scale": pr["guidance_scale"],
             "num_images": 1, "seed": None,
+            "max_sequence_length": 2048,
         },
         # Справочная секция: генератор её НЕ читает.
         # Реальный шедулер — FlowMatchEulerDiscrete из HF-репо + динамический mu.
@@ -153,6 +154,7 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: s
             ch.append(f"{k} ← {pr[k]}")
     gen.setdefault("negative_prompt", "")
     gen.setdefault("seed", None)
+    gen.setdefault("max_sequence_length", 2048)
 
     g, s = gen.get("guidance_scale", 1.0), gen.get("num_steps", pr["num_steps"])
     if v == "flux2_distilled":
