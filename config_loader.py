@@ -7,6 +7,37 @@ import json
 from pathlib import Path
 from typing import Any, Optional
 
+_SENTINEL = object()   # уникальное значение для отличия None от "не найдено"
+
+
+def _split_key(key: str) -> list[str]:
+    """'a.b.c' → ['a', 'b', 'c']"""
+    return key.split(".")
+
+
+def get_config_value(config: dict, key: str, default: Any = _SENTINEL) -> Any:
+    """Получить значение по dot-ключу. Если default не указан и ключа нет — KeyError."""
+    parts = _split_key(key)
+    node = config
+    for p in parts:
+        if not isinstance(node, dict) or p not in node:
+            if default is _SENTINEL:
+                raise KeyError(key)
+            return default
+        node = node[p]
+    return node
+
+
+def set_config_value(config: dict, key: str, value: Any) -> None:
+    """Установить значение по dot-ключу. Создаёт промежуточные секции."""
+    parts = _split_key(key)
+    node = config
+    for p in parts[:-1]:
+        if p not in node or not isinstance(node.get(p), dict):
+            node[p] = {}
+        node = node[p]
+    node[parts[-1]] = value
+
 # Папка с конфигами (относительно корня проекта)
 CONFIGS_DIR = Path(__file__).parent / "configs"
 
@@ -140,6 +171,14 @@ def validate_config(config: dict[str, Any], pipeline_type: str = "sd") -> None:
     model_path = get_model_path(config)
     if not model_path.is_file():
         raise FileNotFoundError(f"Model file not found: {model_path}")
+
+
+def save_config(config: dict, config_path: str | Path) -> None:
+    """Записать конфиг в JSON."""
+    config_path = Path(config_path)
+    config_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(config_path, "w", encoding="utf-8") as f:
+        json.dump(config, f, ensure_ascii=False, indent=2)
 
 
 def find_config_for_model(model_filename: str, models_dir: str = "") -> tuple[Path, dict]:

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, Optional
 import torch
 
-from config_loader import load_config, get_device_config
+from config_loader import load_config, get_device_config, get_config_value, set_config_value, save_config, _SENTINEL
 
 
 class AppConfig:
@@ -22,7 +22,8 @@ class AppConfig:
             model_path: Опционально, путь к файлу модели (если не указан в конфиге).
         """
         self.config_path = Path(config_path).resolve()
-        self.raw_config = load_config(self.config_path)
+        self._config = load_config(self.config_path)
+        self.raw_config = self._config  # ссылка — reload обновляет на месте
         
         # Обновляем путь модели, если передан отдельно
         if model_path:
@@ -74,18 +75,18 @@ class AppConfig:
         if presets_file:
             candidates = [
                 Path(presets_file),
-                Path("configs") / presets_file,
-                Path("configs/presets") / presets_file,
+	            Path("configs_old") / presets_file,
+	            Path("configs_old/presets") / presets_file,
             ]
             for c in candidates:
                 if c.exists():
                     return c
         # Автопоиск по имени конфига
         cfg_stem = self.config_path.stem
-        auto_presets = Path("configs") / f"{cfg_stem}_presets.json"
+        auto_presets = Path("configs_old") / f"{cfg_stem}_presets.json"
         if auto_presets.exists():
             return auto_presets
-        auto_presets_sub = Path("configs/presets") / f"{cfg_stem}_presets.json"
+        auto_presets_sub = Path("configs_old/presets") / f"{cfg_stem}_presets.json"
         if auto_presets_sub.exists():
             return auto_presets_sub
         return None
@@ -119,4 +120,35 @@ class AppConfig:
         return self.output.get("format", "JPEG").upper()
     
     def get_output_quality(self) -> int:
-        return self.output.get("quality", 95)
+        return self.output.get("quality", 100)
+
+    # --- dot-ключи: get/set/__getitem__/__setitem__/__contains__ ---
+    def get(self, key: str, default: Any = None) -> Any:
+        return get_config_value(self._config, key, default)
+
+    def set(self, key: str, value: Any) -> None:
+        set_config_value(self._config, key, value)
+
+    def __getitem__(self, key: str) -> Any:
+        val = get_config_value(self._config, key, _SENTINEL)
+        if val is _SENTINEL:
+            raise KeyError(key)
+        return val
+
+    def __setitem__(self, key: str, value: Any) -> None:
+        set_config_value(self._config, key, value)
+
+    def __contains__(self, key: str) -> bool:
+        return get_config_value(self._config, key, _SENTINEL) is not _SENTINEL
+
+    def reload(self) -> None:
+        """Обновить на месте — все держатели raw_config видят изменения."""
+        fresh = load_config(str(self.config_path))
+        self._config.clear()
+        self._config.update(fresh)
+
+    def save(self) -> None:
+        save_config(self._config, self.config_path)
+
+    def get_default_steps(self) -> int:
+        return self.gen.get("num_steps", 40)
