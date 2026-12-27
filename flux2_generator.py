@@ -123,31 +123,27 @@ class Flux2Generator:
                     REPO, subfolder="transformer", local_files_only=True,
                 )
 
-            # meta + assign=True — ноль RAM, ноль файлов на диск
-            t0 = time.perf_counter()
-            sd = convert_checkpoint(str(self.model_path))
-            info(f"Remap FP8→diffusers: {len(sd)} тензоров за {time.perf_counter()-t0:.1f}s")
-
-            with torch.device("meta"):                      # создание модели = 0 RAM
-                transformer = Flux2Transformer2DModel.from_config(config)
-            transformer.load_state_dict(sd, strict=True, assign=True)
-            del sd
-            leftover  = [n for n, p in transformer.named_parameters() if p.device.type == "meta"]
-            leftover += [n for n, b in transformer.named_buffers()    if b.device.type == "meta"]
-            if leftover:
-                raise RuntimeError(f"не покрыто чекпойнтом: {leftover[:8]}")
-
-            transformer.enable_layerwise_casting(
-                storage_dtype=torch.float8_e4m3fn,
-                compute_dtype=torch.bfloat16,
-                skip_modules_pattern=("pos_embed", "norm", "modulation", "time_guidance_embed",
-                                      "x_embedder", "context_embedder", "proj_out"),
-            )
-            # Страховка dtype: norm-веса fp32 → bf16 (иначе RuntimeError в matmul)
-            fixed = fix_fp8_normalization(transformer, torch.bfloat16, verbose=False)
-            if fixed:
-                info(f"fp8_fixer: {fixed} norm-весов fp32→bf16")
-            transformer = transformer.to(self._device_0)
+            # FP8 native (Blackwell) или fallback layerwise
+            if self._blackwell.fp8_supported:
+                from flux2_fp8_native import load_transformer_fp8
+                transformer = load_transformer_fp8(config, self.model_path, self._device_0)
+                success("Transformer on GPU 0 (FP8 native scaled_mm)")
+            else:
+                # fallback для не-Blackwell: прошлый путь
+                t0 = time.perf_counter()
+                sd = convert_checkpoint(str(self.model_path))
+                info(f"Remap за {time.perf_counter()-t0:.1f}s")
+                with torch.device("meta"):
+                    transformer = Flux2Transformer2DModel.from_config(config)
+                transformer.load_state_dict(sd, strict=True, assign=True)
+                del sd; gc.collect()
+                transformer.enable_layerwise_casting(
+                    storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16,
+                    skip_modules_pattern=("pos_embed", "norm", "modulation", "time_guidance_embed",
+                                          "x_embedder", "context_embedder", "proj_out"))
+                fix_fp8_normalization(transformer, torch.bfloat16, verbose=False)
+                transformer = transformer.to(self._device_0)
+                success("Transformer on GPU 0 (layerwise fallback)")
             success("Transformer loaded on GPU 0 (FP8 storage / BF16 compute)")
 
             vae = AutoencoderKLFlux2.from_pretrained(REPO, subfolder="vae",

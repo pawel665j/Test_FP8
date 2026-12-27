@@ -10,6 +10,8 @@ from safetensors import safe_open
 logger = logging.getLogger(__name__)
 
 _SKIP = (".weight_scale", ".weight_scale_2", ".input_scale", ".comfy_quant")
+_SKIP_NATIVE = ("norm", "modulation", "time_guidance_embed",
+                "x_embedder", "context_embedder", "proj_out", "pos_embed")
 
 _DOUBLE = {
     "img_attn.qkv.weight": ("attn.to_q.weight", "attn.to_k.weight", "attn.to_v.weight"),
@@ -94,10 +96,71 @@ def convert_checkpoint(fp8_path, output_path=None) -> Dict[str, torch.Tensor]:
                 w = torch.cat([scale, shift], dim=0)
             out[dst] = _to_bf16(w, wscale(key))
     logger.info("Remapped %d tensors (streaming, no disk copy)", len(out))
-    if output_path is not None:            # только для ручного CLI, пайплайн это не вызывает
-        from safetensors.torch import save_file
+    if output_path is not None:
         save_file(out, str(output_path))
     return out
+
+
+def convert_checkpoint_native(fp8_path) -> Dict[str, torch.Tensor]:
+    """FP8 (Comfy/BFL) → diffusers state_dict БЕЗ декванта.
+    Квантованные Linear остаются FP8 + .weight_scale, skip-модули → BF16.
+    Формат совместим с quant_loader.split_recipes/inject."""
+    fp8_path = Path(fp8_path)
+    if not fp8_path.exists():
+        raise FileNotFoundError(fp8_path)
+    out: Dict[str, torch.Tensor] = {}
+
+    def keep_fp8(dst):
+        return not any(s in dst for s in _SKIP_NATIVE)
+
+    with safe_open(str(fp8_path), framework="pt", device="cpu") as f:
+        keys = set(f.keys())
+
+        def wscale(key):
+            k = key[:-len(".weight")] + ".weight_scale"
+            return f.get_tensor(k) if k in keys else None
+
+        def emit(dst, w, s):
+            if s is not None and keep_fp8(dst):
+                out[dst] = w                                        # FP8 как есть
+                out[dst[:-len(".weight")] + ".weight_scale"] = s    # родной scale
+            else:
+                out[dst] = _to_bf16(w, s)                           # skip / без scale → bf16
+
+        for key in sorted(keys):
+            if key.endswith(_SKIP):
+                continue
+            if key.startswith(("double_blocks.", "single_blocks.")):
+                head, num, suffix = key.split(".", 2)
+                dbl = head == "double_blocks"
+                targets = (_DOUBLE if dbl else _SINGLE).get(suffix)
+                if targets is None:
+                    logger.warning("неизвестный ключ: %s", key); continue
+                prefix = f"{'transformer_blocks' if dbl else 'single_transformer_blocks'}.{num}"
+                w = f.get_tensor(key)
+                if suffix.endswith(".scale"):                       # нормы как есть
+                    out[f"{prefix}.{targets[0]}"] = w
+                    continue
+                s = wscale(key)
+                if len(targets) == 3:                               # qkv: режем ПРЯМО fp8, без декванта
+                    for dst, part in zip(targets, w.chunk(3, dim=0)):
+                        emit(f"{prefix}.{dst}", part.contiguous(), s)
+                else:
+                    emit(f"{prefix}.{targets[0]}", w, s)
+                continue
+            dst = _GLOBAL.get(key)
+            if dst is None:
+                logger.warning("неизвестный ключ: %s", key); continue
+            w = f.get_tensor(key)
+            if key == "final_layer.adaLN_modulation.1.weight":
+                shift, scale = w.float().chunk(2, dim=0)
+                emit(dst, torch.cat([scale, shift], dim=0), None)
+            else:
+                emit(dst, w, wscale(key))
+    n_q = sum(1 for k in out if k.endswith(".weight_scale"))
+    logger.info("Native remap: %d FP8 linear, %d plain, 0 байт на диск", n_q, len(out) - 2 * n_q)
+    return out
+
 
 if __name__ == "__main__":
     import sys
