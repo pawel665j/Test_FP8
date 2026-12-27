@@ -42,27 +42,38 @@ def set_config_value(config: dict, key: str, value: Any) -> None:
 CONFIGS_DIR = Path(__file__).parent / "configs"
 
 
+def _strict_pairs(pairs):
+    """Ловит дубликаты ключей в JSON — json.load молча берёт последний."""
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError(f"Дубликат ключа '{k}' в JSON (json.load взял бы последний молча)")
+        d[k] = v
+    return d
+
+
 def load_config(config_path: str | Path) -> dict[str, Any]:
     """
     Загружает конфигурацию из JSON-файла.
-    
+
     Args:
         config_path: Путь к JSON-файлу конфигурации.
-        
+
     Returns:
         Словарь с конфигурацией.
-        
+
     Raises:
         FileNotFoundError: Если файл не найден.
         json.JSONDecodeError: Если файл содержит невалидный JSON.
+        ValueError: Если найден дубликат ключа.
     """
     config_path = Path(config_path)
     if not config_path.is_file():
         raise FileNotFoundError(f"Config file not found: {config_path}")
-    
+
     with open(config_path, "r", encoding="utf-8") as f:
-        config = json.load(f)
-    
+        config = json.load(f, object_pairs_hook=_strict_pairs)
+
     return config
 
 
