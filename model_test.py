@@ -25,7 +25,7 @@ from colors import (
     separator, file_saved, cprint, banner, Colors,
 )
 from model_detector import probe_file, probe_gpu, detect_model_format, read_header, detect_model_type
-from model_variant import REPOS, find_local_repo
+from model_variant import HF_REPOS, find_local_repo, infer_variant, is_distilled_flag
 
 
 # ── Локальная проверка репо (приоритетнее hub-кэша) ─────────────────────────
@@ -130,19 +130,22 @@ LOADER_MAP = {
 
 # ── HF-репо для известных архитектур (для проверки кэша) ─────────────────────
 def _repo_for(path, mt):
-    """Выбор HF-репо по имени файла. Возвращает список для проверки обоих."""
+    """HF-репо через канонический model_variant (config/metadata, не имя файла)."""
+    p = Path(path)
     if mt == "flux2":
-        base = REPOS[("flux2", "base")]
-        distilled = REPOS[("flux2", "distilled")]
-        name = Path(path).name.lower()
-        if "base" in name:
-            return [base, distilled]
-        return [distilled, base]
+        v, _ = infer_variant("flux2", p, {})
+        is_base = (v == "base") if v else ("base" in p.name.lower())
+        primary = "base" if is_base else "distilled"
+        order = [primary] + [x for x in ("base", "distilled") if x != primary]
+        return [HF_REPOS[("flux2", x)] for x in order]
+    if mt == "krea2":
+        flag = is_distilled_flag(p)
+        variant_name = "raw" if flag is False else "turbo"
+        return [HF_REPOS[("krea2", variant_name)]]
     repos = HF_REPO_MAP.get(mt)
     return [repos] if repos else []
 
 HF_REPO_MAP = {
-    "flux2": "black-forest-labs/FLUX.2-klein-9B",
     "flux": "black-forest-labs/FLUX.1-dev",
     "sdxl": "stabilityai/stable-diffusion-xl-base-1.0",
     "sd15": "runwayml/stable-diffusion-v1-5",
@@ -271,8 +274,7 @@ def print_entry(entry: dict, recipes: Counter, fmt: tuple, model_dir=None):
         success(f"≈ {bf16:.1f} GB в BF16 — влезает в 16 GB.")
 
     # ── Repo Check (локальная папка приоритетнее hub-кэша) ──
-    repos = _repo_for(entry.get("name", ""), mt) if mt == "flux2" else (
-        [HF_REPO_MAP[mt]] if mt in HF_REPO_MAP else [])
+    repos = _repo_for(entry.get("name", ""), mt)
     for repo in repos:
         if print_repo_status(repo, model_dir):
             break

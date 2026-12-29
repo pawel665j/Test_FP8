@@ -15,6 +15,7 @@ torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
+from config_defaults import get_max_seq
 from convert_fp8_checkpoint import convert_checkpoint
 from fp8_cast_fixer import fix_fp8_normalization
 from cpu_workers import get_save_pool, configure
@@ -49,7 +50,7 @@ class Flux2Generator:
             warning("variant нет в конфиге — legacy по имени. Запиши model.variant.")
         self._repo, _ = resolve_repo("flux2", self._is_base, self._models_dir)
 
-        self._max_seq = int(self.cfg.get("generation", {}).get("max_sequence_length", 2048))
+        self._max_seq = get_max_seq(self.cfg, "flux2")
         configure(self.cfg.get("performance", {}), str(self._models_dir))
 
     def _init_blackwell(self, gpu_id: int):

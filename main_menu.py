@@ -21,7 +21,7 @@ logging.getLogger("torch.utils.flop_counter").setLevel(logging.ERROR)
 logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 
-from config_loader import load_config, save_config
+from config_loader import load_config, save_config, find_configs_for_model
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
@@ -63,20 +63,8 @@ def _is_converter_cache(entry: dict) -> bool:
 
 
 def configs_for_model(model_path: Path, detector_type: str) -> list:
-    """Находит конфиги: связанные по имени → связанные по семейству."""
-    bound, family = [], []
-    for c in sorted(CONFIGS_DIR.glob("*.json")):
-        if "_presets" in c.name or is_converted(c.stem):
-            continue
-        try:
-            m = load_config(c).get("model", {})
-        except Exception:
-            continue
-        if m.get("model_filename") == model_path.name:
-            bound.append(c)
-        elif m.get("model_type") == detector_type:
-            family.append(c)
-    return bound or family
+    """Находит конфиги через общий config_loader.find_configs_for_model()."""
+    return find_configs_for_model(model_path.name, detector_type)
 
 
 def resolve_variant(model_path: Path, raw: dict, detector_type: str) -> str:

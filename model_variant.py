@@ -15,6 +15,17 @@ REPOS = {
     ("krea2", "turbo"): "krea2-turbo",
     ("krea2", "raw"): "krea2-raw",
 }
+HF_REPOS = {
+    ("flux2", "base"): "black-forest-labs/FLUX.2-klein-base-9B",
+    ("flux2", "distilled"): "black-forest-labs/FLUX.2-klein-9B",
+    ("krea2", "turbo"): "CalamitousFelicitousness/Krea-2-Turbo-Diffusers",
+    ("krea2", "raw"): "CalamitousFelicitousness/Krea-2-Base-Diffusers",
+}
+
+
+def hf_repo_id(model_type: str, variant_name: str):
+    """Канонический HF-id репозитория компонентов."""
+    return HF_REPOS.get((model_type, variant_name))
 
 
 def _read_metadata(model_path: Path):
@@ -81,12 +92,12 @@ def resolve_repo(model_type: str, is_base: bool, models_dir, components_dir=None
     """(repo, local_path) для генераторов. Локальная папка приоритетнее HF-id."""
     models_dir = Path(models_dir)
     if model_type == "flux2":
-        name = "FLUX.2-klein-base-9B" if is_base else "FLUX.2-klein-9B"
-        hf_id = f"black-forest-labs/{name}"
+        hf_id = hf_repo_id("flux2", "base" if is_base else "distilled")
+        name = hf_id.split("/")[-1]
         candidates = [models_dir.parent, models_dir]
     elif model_type == "krea2":
-        name = "Krea-2-Turbo-Diffusers" if is_base else "Krea-2-Base-Diffusers"
-        hf_id = f"CalamitousFelicitousness/{name}"
+        hf_id = hf_repo_id("krea2", "turbo" if is_base else "raw")
+        name = hf_id.split("/")[-1]
         components_dir = Path(components_dir) if components_dir else models_dir.parent
         candidates = [components_dir.parent, components_dir, models_dir.parent]
     else:

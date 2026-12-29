@@ -14,6 +14,7 @@ torch.set_float32_matmul_precision('high')
 
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
+from config_defaults import get_krea_w8a8, get_max_seq
 from cpu_workers import configure
 from krea2_fp8_native import load_krea2_native, restore_devices
 
@@ -24,6 +25,7 @@ class KreaGenerator:
     def __init__(self, app_config):
         self.app_config = app_config
         self.cfg = app_config.raw_config
+        self._max_seq = get_max_seq(self.cfg, "krea2")
         self._pipe = None
         self._loaded = False
         self._parked = False
@@ -87,13 +89,16 @@ class KreaGenerator:
         info(f"Model: {self._model_filename}  ({self.model_path.stat().st_size/1024**3:.1f} GB)")
         info(f"Variant: {'turbo (8/0.0)' if self._is_turbo else 'raw (28/4.5)'}  repo={self._repo}")
 
-        # --- GPU 0/1: transformer (FP8; W8A8 опционально, по умолчанию выключен) ---
+        # --- GPU 0/1: transformer (нативный FP8 W8A8) ---
         k_cfg = Krea2Transformer2DModel.load_config(
             self._repo, subfolder="transformer")
         mc = self.cfg.get("model", {})
+        w8a8_enabled = get_krea_w8a8(self.cfg)
+        if not w8a8_enabled:
+            warning("W8A8 отключён в конфиге (model.w8a8=false) — plain-путь медленный на 16 ГБ")
         transformer, rep = load_krea2_native(
             self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
-            w8a8=bool(mc.get("w8a8", False)),
+            w8a8=w8a8_enabled,
             blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
         success(f"Transformer: {rep['storage_gib']} GiB fp8 | W8A8={rep['w8a8']} | "
                 f"reshape={rep['reshaped']} | bit-exact={rep['bitexact']}")
@@ -153,6 +158,13 @@ class KreaGenerator:
         info(f"Prompt: {prompt[:80]}...")
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
         pipe = self.ensure_on_gpu()
+        try:
+            n_tok = len(pipe.tokenizer(prompt)["input_ids"])
+            info(f"TE: {n_tok} токенов, лимит {self._max_seq}")
+            if n_tok + 32 > self._max_seq:
+                warning("промпт длиннее лимита — хвост будет ОБРЕЗАН")
+        except Exception:
+            pass
 
         from saves import ImageSaver, GenerationMetadata
         out_dir = Path(self.app_config.get_output_dir()); out_dir.mkdir(parents=True, exist_ok=True)
@@ -170,11 +182,13 @@ class KreaGenerator:
             with torch.inference_mode():
                 gen = torch.Generator(device=self._device_0).manual_seed(current_seed)
                 # Пред-кодирование на cuda:1 -> перенос на cuda:0 (иначе device-mismatch в цикле)
-                pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1))
+                pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1),
+                                            max_sequence_length=self._max_seq)
                 pe, pm = pe.to(self._device_0), pm.to(self._device_0)
                 npe = npm = None
                 if guidance_scale > 0 and negative_prompt:      # Krea2: CFG при >0
-                    npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1))
+                    npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1),
+                                                  max_sequence_length=self._max_seq)
                     npe, npm = npe.to(self._device_0), npm.to(self._device_0)
                 result = pipe(
                     prompt=None, prompt_embeds=pe, prompt_embeds_mask=pm,

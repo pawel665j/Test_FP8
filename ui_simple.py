@@ -12,7 +12,6 @@ from __future__ import annotations
 import contextlib
 import html
 import io
-import json
 import os
 import random
 import re
@@ -83,7 +82,6 @@ except Exception:
 
 # ── Логика проекта: импортируем, не переписываем ──────────────────────────────
 import torch
-from config_loader import CONFIGS_DIR, load_config
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
@@ -97,7 +95,9 @@ try:
 except Exception:
     pass
 
-from config_defaults import PRESETS, MAX_MP
+from config_defaults import preset_for
+from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text,
+                     normalize_generation_params, prepare_generation)
 NEG_VISIBLE = {"flux2": True, "krea2": False}
 ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
@@ -119,47 +119,6 @@ def list_models(folder: str, mtype: str):
         return [], f"scan error: {e}"
     names = [it[0].name for it in found if it[1] == mtype]
     return names, f"{len(names)} моделей · {mtype}"
-
-
-def find_cfg(model_name: str, mtype: str):
-    """Как в консоли: <stem>_config.json → совпадение model_filename → любой по типу."""
-    if not CONFIGS_DIR.is_dir():
-        return None
-    exact = CONFIGS_DIR / f"{Path(model_name).stem}_config.json"
-    if exact.is_file():
-        return exact
-    pat = "flux2" if mtype == "flux2" else "krea"
-    fallback = None
-    for c in sorted(CONFIGS_DIR.glob("*.json")):
-        if "_presets" in c.name:
-            continue
-        try:
-            raw = load_config(c)
-        except Exception:
-            continue
-        if raw.get("model", {}).get("model_filename") == model_name:
-            return c
-        if fallback is None and pat in c.name.lower():
-            fallback = c
-    return fallback
-
-
-# ── Размеры: кратность 64 + лимит MAX_MP (config_defaults, для всех моделей) ───
-def fit_size(w, h, mtype):
-    # Только сетка ×64 и диапазон слайдеров. Лимит Мп НЕ ужимает — проверяется отдельно.
-    w = max(512, min(4096, int(round(int(w) / 64)) * 64))
-    h = max(512, min(4096, int(round(int(h) / 64)) * 64))
-    return w, h
-
-
-def over_mp(w, h) -> bool:
-    # Бюджет по реальному выделению пайплайна (округление ВВЕРХ до 16).
-    return (((int(w) + 15) // 16 * 16) * ((int(h) + 15) // 16 * 16)) / 1e6 > MAX_MP
-
-
-def mp_text(w, h, mtype):
-    mp = int(w) * int(h) / 1e6
-    return f"{mp:.2f} Мп / лимит {MAX_MP:.2f}" + ("  ⛔ превышен — уменьши сам" if over_mp(w, h) else "  ✓")
 
 
 # ── HTML-карточки ─────────────────────────────────────────────────────────────
@@ -293,35 +252,15 @@ class _Tee(io.StringIO):
 
 # ── Генерация ─────────────────────────────────────────────────────────────────
 def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images):
-    if not model_name:
-        yield _err("Выбери модель (🔄)."); return
-    model_path = Path(folder) / model_name
-    if not model_path.is_file():
-        yield _err(f"Файл не найден: {model_path}"); return
-    cfg_path = find_cfg(model_name, mtype)
-    if cfg_path is None:
-        from normalize_configs import auto_create_configs_for_folder
-        auto_create_configs_for_folder(folder)      # бутстрап модели, не сессии
-        cfg_path = find_cfg(model_name, mtype)
-    if cfg_path is None:
-        yield _err("Конфиг не создался — смотри консоль: [!] Error processing …"); return
-    if not (prompt or "").strip():
-        yield _err("Пустой промпт."); return
-
-    w0, h0 = int(w), int(h)
-    w, h = fit_size(w0, h0, mtype)
-    if over_mp(w, h):
-        yield _err(f"Превышен лимит {MAX_MP:.2f} Мп: {w}×{h} = {w * h / 1e6:.2f} Мп. "
-                   f"Уменьши размер сам (например 1920×1856 или 4096×832).")
-        return
-    notes = []
-    if (w, h) != (w0, h0):
-        notes.append(f"размер {w0}×{h0} → {w}×{h} (кратно 64)")
-    sd = int(seed) if seed is not None and int(seed) >= 0 else random.randint(0, 2**32 - 1)
-    if seed is None or int(seed) < 0:
-        notes.append(f"seed random → {sd}")
-    note = " · ".join(notes)
-    n = max(1, int(num_images))
+    req, err = prepare_generation(model_name, prompt, folder, mtype)
+    if err:
+        yield _err(err); return
+    model_path, cfg_path = req["model_path"], req["cfg_path"]
+    try:
+        norm = normalize_generation_params(mtype, w, h, seed, num_images)
+    except ValueError as e:
+        yield _err(str(e)); return
+    w, h, sd, n, note = norm["w"], norm["h"], norm["sd"], norm["n"], norm["note"]
 
     app_config = AppConfig(str(cfg_path), model_path=str(model_path))
     app_config.raw_config["generation"].update(
@@ -552,17 +491,27 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
         return gr.update(choices=names, value=(names or [None])[0]), msg
 
     def on_type(mt, f):
-        p = PRESETS.get(mt, PRESETS["other"])
         names, msg = list_models(f, mt)
+        p = preset_for(mt, (names or [""])[0])
         return (gr.update(choices=names, value=(names or [None])[0]), msg,
                 p["num_steps"], p["guidance_scale"], gr.update(visible=NEG_VISIBLE.get(mt, False)),
                 p["width"], p["height"], mp_text(p["width"], p["height"], mt))
 
     def on_model(name, mt):
         if not name:
-            return "—"
+            return ("—",) + (gr.update(),) * 9
         c = find_cfg(name, mt)
-        return f"конфиг: {c.name}" if c else "⚠ конфига нет — запусти консоль (run.bat) один раз"
+        if not c:
+            return ("⚠ конфига нет — запусти консоль (run.bat) один раз",) + (gr.update(),) * 9
+        try:
+            f = generation_fields_from_config(c, mt, name)
+        except Exception as e:
+            return (f"ошибка конфига: {e}",) + (gr.update(),) * 9
+        seed_val = int(f["seed"]) if f["seed"] is not None else -1
+        status = f"конфиг: {c.name} · max_seq={f['max_sequence_length']}"
+        return (status, f["prompt"], f["negative_prompt"], f["num_steps"],
+                f["guidance_scale"], f["width"], f["height"], seed_val,
+                f["num_images"], mp_text(f["width"], f["height"], mt))
 
     def init():
         hist = load_history() or [str(ROOT / "models")]
@@ -576,7 +525,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     refresh.click(on_folder, [folder, mtype], [model, status])
     folder.change(on_folder, [folder, mtype], [model, status])
     mtype.change(on_type, [mtype, folder], [model, status, steps, cfg_s, neg, w, h, mp])
-    model.change(on_model, [model, mtype], [status])
+    model.change(on_model, [model, mtype], [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp])
     w.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     h.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     dice.click(lambda: random.randint(0, 2**32 - 1), None, [seed])
