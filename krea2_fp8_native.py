@@ -53,9 +53,8 @@ def rename_krea2_raw_to_diffusers(sd: dict) -> dict:
     return out
 
 def _header(p: Path) -> dict:
-    with p.open("rb") as f:
-        (n,) = struct.unpack("<Q", f.read(8))
-        return json.loads(f.read(n))
+    from model_probe import read_header
+    return read_header(p)
 
 def _assign(net, key, t):
     parts = key.split(".")
@@ -69,31 +68,61 @@ def _assign(net, key, t):
         setattr(m, n, torch.nn.Parameter(t, requires_grad=False))
     return m
 
+def _k2_plain(m, x):
+    """Plain-путь: деквант веса на лету. Экзотика / CPU / fallback после ошибки."""
+    dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
+    if x.dtype != dt:
+        x = x.to(dt)
+    wq = m.weight.to(dt)
+    sc = m._k2_scale
+    if sc is not None:
+        wq = wq * sc.to(dt)          # [N,1] и [N,K] броадкастятся сами
+    b = m.bias
+    return F.linear(x, wq, b.to(dt) if b is not None else None)
+
+
 def _install(m, scale, w8a8):
+    """Режим — ОДИН раз при загрузке: tensor | row | naked | plain."""
     m.register_buffer("_k2_scale", scale)
-    m._k2_w8a8 = bool(w8a8) and scale is not None and scale.numel() == 1
-    # w8a8=False — сразу честный plain-путь, никаких try/except на каждом вызове
+    N, K = m.weight.shape
+    mode = "plain"
+    if w8a8 and m.weight.dtype == torch.float8_e4m3fn and K % 16 == 0 and N % 16 == 0:
+        if scale is None:
+            mode = "naked"
+        elif scale.numel() == 1:
+            mode = "tensor"
+        elif scale.numel() == N:     # загрузчик уже reshapeнул в [N,1]
+            mode = "row"
+    m._k2_mode = mode
+    m._k2_w8a8 = mode != "plain"
+
     if not m._k2_w8a8:
-        def fwd_plain(x):
-            dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
-            wq = m.weight.to(dt)
-            if m._k2_scale is not None:
-                wq = wq * m._k2_scale.to(dt)
-            b = m.bias
-            return F.linear(x, wq, b.to(dt) if b is not None else None)
-        m.forward = fwd_plain
+        m.forward = lambda x: _k2_plain(m, x)
         return
+
+    # scale_b готовим один раз, не на каждом forward
+    if mode == "row":
+        sb = scale.reshape(1, N).contiguous()   # [1,N] fp32 contiguous
+    elif mode == "tensor":
+        sb = scale.reshape(1)
+    else:  # naked
+        sb = torch.ones(1, device=m.weight.device, dtype=torch.float32)
+    m.register_buffer("_k2_sb", sb.float())
+    rowwise = mode == "row"
+
     def fwd(x):
-        w, sc = m.weight, m._k2_scale
-        dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
-        if m._k2_w8a8 and w.dtype == torch.float8_e4m3fn and x.is_cuda:
+        if m._k2_w8a8 and x.is_cuda:
+            w, dt = m.weight, x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
             try:
-                x2 = x.reshape(-1, w.shape[1])
-                if not x2.is_contiguous(): x2 = x2.contiguous()
-                sa = (x2.abs().amax().float() / MAX8).clamp_min(1e-12).reshape(1)
+                x2 = x.reshape(-1, K)
+                if not x2.is_contiguous():
+                    x2 = x2.contiguous()
+                amax = (x2.abs().amax(dim=1, keepdim=True).float() if rowwise
+                        else x2.abs().amax().float().reshape(1))
+                sa = (amax / MAX8).clamp_min(1e-12)
                 x8 = (x2 * (1.0 / sa).to(x2.dtype)).clamp(-MAX8, MAX8).to(torch.float8_e4m3fn)
-                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=sc.reshape(1),
-                                     out_dtype=dt).reshape(*x.shape[:-1], w.shape[0])
+                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=m._k2_sb,
+                                     out_dtype=dt).reshape(*x.shape[:-1], N)
                 return y if m.bias is None else y + m.bias.to(dt)
             except Exception as e:
                 m._k2_w8a8 = False
@@ -101,10 +130,7 @@ def _install(m, scale, w8a8):
                 if not getattr(m, "_k2_err_logged", False):
                     m._k2_err_logged = True
                     print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
-        wq = w.to(dt)
-        if sc is not None: wq = wq * sc.to(dt)
-        b = m.bias
-        return F.linear(x, wq, b.to(dt) if b is not None else None)
+        return _k2_plain(m, x)
     m.forward = fwd
 
 def _mv(o, d):
@@ -198,6 +224,8 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
                 _assign(net, key, t.to(d))
                 _install(parent, scale.to(d) if scale is not None else None, w8a8)
                 rep["w8a8"] += parent._k2_w8a8
+                modes = rep.setdefault("w8a8_modes", {})
+                modes[parent._k2_mode] = modes.get(parent._k2_mode, 0) + 1
             else:
                 if is_low:
                     t = (t.float() * (scale if scale is not None else 1.0)).to(torch.bfloat16)
@@ -237,7 +265,12 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
 def w8a8_report(net):
     mods = [(n, m) for n, m in net.named_modules() if hasattr(m, "_k2_w8a8")]
     errs = [(n, m._k2_w8a8_err) for n, m in mods if getattr(m, "_k2_w8a8_err", None)]
+    modes = {}
+    for _, m in mods:
+        k = getattr(m, "_k2_mode", "?")
+        modes[k] = modes.get(k, 0) + 1
     return {"installed": len(mods),
             "alive": sum(bool(getattr(m, "_k2_w8a8", False)) for _, m in mods),
             "fallen": len(errs),
-            "first_err": errs[0] if errs else None}
+            "first_err": errs[0] if errs else None,
+            "modes": modes}
