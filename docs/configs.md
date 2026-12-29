@@ -55,7 +55,7 @@ def set_models_dir(path: str) -> None:
     os.environ["SD_MODELS_DIR"] = path
 ```
 
-**`auto_create_configs_for_folder()` — `normalize_configs.py:50`:**
+**`auto_create_configs_for_folder()` — `normalize_configs.py:76`:**
 ```python
 def auto_create_configs_for_folder(folder: str) -> list[Path]:
     from config_defaults import make_config, apply_defaults, is_converted
@@ -201,7 +201,7 @@ class AppConfig:
 
 ## 5. Резолв параметров: `config_defaults.resolve()`
 
-**Путь:** `config_defaults.py:63`
+**Путь:** `config_defaults.py:142`
 
 ```python
 def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
@@ -229,7 +229,7 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
 
 **Приоритет:** `session` (`.session_params.json` по имени модели) > `config` (секция `generation`) > `preset` (`PRESETS`).
 
-Пресеты (`config_defaults.py:18`):
+Пресеты (`config_defaults.py:102`):
 
 | Ключ | num_steps | guidance_scale | width × height |
 |------|-----------|----------------|----------------|
@@ -238,13 +238,13 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
 | `krea2` | 8 | 0.0 | 832 × 1216 |
 | `other` | 28 | 5.5 | 832 × 1152 |
 
-Выбор пресета — `variant(model_type, explicit)` (`config_defaults.py:44`): явный вариант из конфига/metadata (`base`, `distilled`, `turbo`) → `PRESET_KEY`; иначе legacy по имени файла (`base` → `flux2_base`; для `krea2` всегда `krea2` — отдельного RAW/Base-пресета в `PRESETS` нет); иначе `flux2_distilled` / `krea2` / `other`.
+Выбор пресета — `variant(model_type, explicit)` (`config_defaults.py:123`): явный вариант из конфига/metadata (`base`, `distilled`, `turbo`) → `PRESET_KEY`; иначе legacy по имени файла (`base` → `flux2_base`; для `krea2` всегда `krea2` — отдельного RAW/Base-пресета в `PRESETS` нет); иначе `flux2_distilled` / `krea2` / `other`.
 
 ---
 
 ## 6. Применить дефолты: `config_defaults.apply_defaults()`
 
-**Путь:** `config_defaults.py:142`
+**Путь:** `config_defaults.py:290`
 
 ```python
 def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
@@ -261,7 +261,7 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
             ch.append(f"{k} ← {pr[k]}")
     gen.setdefault("negative_prompt", "")
     gen.setdefault("seed", None)
-    gen.setdefault("max_sequence_length", 2048)
+    gen.setdefault("max_sequence_length", default_max_seq(model_type))
 
     # правка опасных значений
     g, s = gen.get("guidance_scale", 1.0), gen.get("num_steps", pr["num_steps"])
@@ -278,11 +278,11 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
     return ch
 ```
 
-- Дозаполняет пустое (в т.ч. `max_sequence_length = 2048`) и правит опасные значения; валидные значения пользователя не трогает.
-- Для `krea2` `apply_defaults()` дописывает `model.w8a8 = false`, если ключ отсутствует (явно заданные `true`/`false` не трогает) — поэтому существующие Krea2-конфиги получат этот ключ при следующем авто-нормализующем старте.
+- Дозаполняет пустое (в т.ч. `max_sequence_length`: 2048 для FLUX2 и 512 для Krea2 — родной лимит Krea2Pipeline) и правит опасные значения; валидные значения пользователя не трогает. Оба генератора читают `generation.max_sequence_length` через `config_defaults.get_max_seq()`.
+- Для `krea2` `apply_defaults()` дописывает `model.w8a8 = true`, если ключ отсутствует (явно заданные `true`/`false` не трогает) — поэтому существующие Krea2-конфиги получат этот ключ при следующем авто-нормализующем старте.
 - `build_model_config()` (`config_defaults.py`) — общий помощник создания конфига модели: шаблон + `model.model_type` + `variant` + `output_dir`; используется в `run_model_single()` и `normalize_configs.auto_create_configs_for_folder()`.
 - Все чтения/записи JSON-конфигов идут через `config_loader.load_config()` / `save_config()` — ручные `json.dump` в `normalize_configs.py` и `main_menu.py` убраны, строгая проверка дублей ключей теперь действует и там.
-- `make_config()` (`config_defaults.py:103`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`; для `krea2` в `model` сразу включается `w8a8: false`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
+- `make_config()` (`config_defaults.py:181`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`; для `krea2` в `model` сразу включается `w8a8: true`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
 
 ---
 
@@ -293,9 +293,9 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
 | Функция | Назначение |
 |---------|-----------|
 | `set_models_dir(path)` | запомнить папку моделей, `os.environ["SD_MODELS_DIR"] = path` |
-| `auto_create_configs_for_folder(folder)` (строка 50) | создать/нормализовать конфиги для всех `*.safetensors` / `*.ckpt` в папке |
-| `fix_scheduler()` (строка 111) | в конфигах `flux2`/`krea2` заменить `DPMSolverMultistepScheduler` → `FlowMatchEulerDiscreteScheduler` (`use_dynamic_shifting=True`, `algorithm_type=None`, `use_karras_sigmas=False`, удалить `solver_order`/`clip_skip`) |
-| `fix_output_dirs()` (строка 149) | убрать суффикс модели из `output.output_dir` (`S:/test/output/flux2` → `S:/test/output`) |
+| `auto_create_configs_for_folder(folder)` (строка 76) | создать/нормализовать конфиги для всех `*.safetensors` / `*.ckpt` в папке |
+| `fix_scheduler()` (строка 117) | в конфигах `flux2`/`krea2` заменить `DPMSolverMultistepScheduler` → `FlowMatchEulerDiscreteScheduler` (`use_dynamic_shifting=True`, `algorithm_type=None`, `use_karras_sigmas=False`, удалить `solver_order`/`clip_skip`) |
+| `fix_output_dirs()` (строка 153) | убрать суффикс модели из `output.output_dir` (`S:/test/output/flux2` → `S:/test/output`) |
 
 CLI:
 ```powershell

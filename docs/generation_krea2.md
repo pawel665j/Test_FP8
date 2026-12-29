@@ -125,12 +125,12 @@ def _build_pipeline(self):
     self._init_blackwell(0)
     # проверка существования self.model_path
 
-    # 1. Transformer из single-file: FP8; W8A8 опционально (по умолчанию выключен)
+    # 1. Transformer из single-file: нативный FP8 W8A8
     k_cfg = Krea2Transformer2DModel.load_config(self._repo, subfolder="transformer")
     mc = self.cfg.get("model", {})
     transformer, rep = load_krea2_native(
         self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
-        w8a8=bool(mc.get("w8a8", False)),
+        w8a8=get_krea_w8a8(self.cfg),
         blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
 
     # 2. Qwen-Image VAE → GPU 1, decode возвращает sample на GPU0
@@ -186,6 +186,14 @@ def _build_pipeline(self):
 | tokenizer / scheduler | CPU | загружаются из репо |
 
 > VAE и TE вынесены на GPU 1 для экономии VRAM GPU 0. На GPU 0 остаются только веса DiT (и активации): при VAE на GPU 0 трансформер + VAE не умещались в 16 ГБ — возникал OOM. Изображения до **3.63 Мп** помещаются впритык к 16 ГБ; Web-UI (`ui_simple.py`) блокирует генерацию свыше общего лимита `MAX_MP` (3.63 Мп, `config_defaults`, для всех моделей), консольное меню при >1.5 Мп только предупреждает о риске OOM на декоде.
+
+### `max_sequence_length`
+
+`KreaGenerator.__init__` читает лимит через `config_defaults.get_max_seq(cfg, "krea2")` и передаёт его в оба вызова `pipe.encode_prompt(..., max_sequence_length=self._max_seq)` — для основного и негативного промпта.
+
+- Дефолт: `DEFAULT_MAX_SEQ_KREA2 = 512` (родной лимит `Krea2Pipeline.encode_prompt`).
+- Значение `2048` в конфиге технически допустимо, но TE начинает обрабатывать 2048 токенов: на 896×1280 / 8 шагов замер дал **37.4 с** против **25.8 с** при 512.
+- Поэтому в конфигах Krea2 стоит `512`; для FLUX2 остаётся `DEFAULT_MAX_SEQ_FLUX2 = 2048`.
 
 ---
 
@@ -507,7 +515,7 @@ _install(parent, scale, w8a8)
 # w8a8=True и скалярный скейл → torch._scaled_mm; при ошибке — fallback + _k2_w8a8=False
 # w8a8=False → сразу fwd_plain
 ```
-В `krea_generator.py` по умолчанию `w8a8=False` (берётся из `model.w8a8` в конфиге): W8A8 снижает качество и на 2×RTX 5060 Ti почти не ускоряет генерацию (rowwise `_scaled_mm` не поддерживается).
+В `krea_generator.py` по умолчанию `w8a8=True` (берётся из `model.w8a8` в конфиге). W8A8 применяется не ко всем весам: в `_install()` его получают только линейные слои с подходящим скалярным scale (`scale.numel() == 1`); остальные слои и веса идут plain-путём. При `w8a8=False` все слои идут plain-путём, и генерация идёт дольше.
 
 ### 3. Negative prompt (только при CFG > 0)
 ```python

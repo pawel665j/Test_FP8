@@ -100,7 +100,7 @@ def __init__(self, app_config):
             self._repo = str(_cand)     # локальная папка приоритетнее HF
             break
 
-    self._max_seq = int(self.cfg.get("generation", {}).get("max_sequence_length", 2048))
+    self._max_seq = get_max_seq(self.cfg, "flux2")
     configure(self.cfg.get("performance", {}), str(self._models_dir))
 ```
 
