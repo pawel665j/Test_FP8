@@ -95,10 +95,23 @@ try:
 except Exception:
     pass
 
-from config_defaults import preset_for
+from config_defaults import PRESETS, variant
+from config_loader import load_config
 from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text,
                      normalize_generation_params, prepare_generation)
 NEG_VISIBLE = {"flux2": True, "krea2": False}
+
+# ── Технические режимы: шаги/CFG живут отдельно для каждого ──────────────────
+# krea2_raw добавлен локально: config_defaults.variant склеивает raw и turbo
+# в один ключ "krea2", а генератор их различает (raw = 28/4.5, turbo = 8/0.0).
+TECH_PRESETS = {**PRESETS, "krea2_raw": dict(num_steps=28, guidance_scale=4.5)}
+
+
+def variant_key(mtype: str, name: str, explicit: str | None = None) -> str:
+    """Ключ режима: flux2_base / flux2_distilled / krea2 / krea2_raw."""
+    if mtype == "krea2" and explicit in ("raw", "base"):
+        return "krea2_raw"
+    return variant(mtype, name or "", explicit)
 ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
 
@@ -463,6 +476,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
             with gr.Row():
                 btn = gr.Button("🚀 Генерация", variant="primary", size="lg", scale=4)
                 unload = gr.Button("🧹 Выгрузить", scale=1)
+                cfg_pull = gr.Button("⤓ Из конфига", scale=1)
             gr.HTML('<div class="s-head2">PNG INFO — перетащи изображение или вставь (Ctrl+V)</div>')
             with gr.Row():
                 png_in = gr.Image(label="Изображение", type="filepath",
@@ -485,31 +499,73 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
 
     last_seed = gr.State(-1)
     png_state = gr.State(None)
+    tech_mem = gr.State({})     # {variant_key: (steps, cfg)} — память режимов
+    prev_vk = gr.State(None)    # режим, чьи шаги/CFG сейчас в UI
 
     def on_folder(f, mt):
         names, msg = list_models(f, mt)
         return gr.update(choices=names, value=(names or [None])[0]), msg
 
     def on_type(mt, f):
+        """FLUX2↔KREA2: только список моделей и видимость негатива.
+        Шаги/CFG подстроит on_model — он сработает от смены значения дропдауна."""
         names, msg = list_models(f, mt)
-        p = preset_for(mt, (names or [""])[0])
         return (gr.update(choices=names, value=(names or [None])[0]), msg,
-                p["num_steps"], p["guidance_scale"], gr.update(visible=NEG_VISIBLE.get(mt, False)),
-                p["width"], p["height"], mp_text(p["width"], p["height"], mt))
+                gr.update(visible=NEG_VISIBLE.get(mt, False)))
 
-    def on_model(name, mt):
+    def on_model(name, mt, cur_steps, cur_cfg, mem, prev):
+        """Смена чекпоинта: промпт/негатив/размер/seed/кадры НЕ трогаем.
+        Шаги/CFG: сохраняем уходящему режиму, возвращаем новому.
+        Приоритет для нового режима: память → конфиг → пресет."""
+        u = gr.update
         if not name:
-            return ("—",) + (gr.update(),) * 9
+            return "—", u(), u(), mem, prev
+        c = find_cfg(name, mt)
+        explicit = f = None
+        err = None
+        if c:
+            try:
+                explicit = (load_config(c).get("model") or {}).get("variant")
+                f = generation_fields_from_config(c, mt, name)
+            except Exception as e:
+                err = str(e)
+        vk = variant_key(mt, name, explicit)
+        mem = dict(mem or {})
+        if prev:
+            mem[prev] = (int(cur_steps), float(cur_cfg))   # уходим — запоминаем свои
+        if vk in mem:
+            s_v, g_v = mem[vk]
+            src = "память"
+        elif f:
+            s_v, g_v = f["num_steps"], f["guidance_scale"]
+            src = "конфиг"
+        else:
+            p = TECH_PRESETS[vk]
+            s_v, g_v = p["num_steps"], p["guidance_scale"]
+            src = "пресет"
+        if err:
+            st = f"ошибка конфига: {err} · режим {vk}"
+        elif f:
+            st = (f"конфиг: {c.name} · max_seq={f['max_sequence_length']}"
+                  f" · режим {vk} · steps/CFG: {src}")
+        else:
+            st = f"⚠ конфига нет — создастся при первой генерации · режим {vk} · steps/CFG: {src}"
+        return st, s_v, g_v, mem, vk
+
+    def pull_cfg(name, mt):
+        """Явно подтянуть ВСЁ из конфига модели: промпт, негатив, размер, seed, кадры, шаги/CFG."""
+        u = gr.update
+        if not name:
+            return ("—",) + (u(),) * 9
         c = find_cfg(name, mt)
         if not c:
-            return ("⚠ конфига нет — запусти консоль (run.bat) один раз",) + (gr.update(),) * 9
+            return ("⚠ конфига нет — создастся при первой генерации",) + (u(),) * 9
         try:
             f = generation_fields_from_config(c, mt, name)
         except Exception as e:
-            return (f"ошибка конфига: {e}",) + (gr.update(),) * 9
+            return (f"ошибка конфига: {e}",) + (u(),) * 9
         seed_val = int(f["seed"]) if f["seed"] is not None else -1
-        status = f"конфиг: {c.name} · max_seq={f['max_sequence_length']}"
-        return (status, f["prompt"], f["negative_prompt"], f["num_steps"],
+        return (f"загружено из {c.name}", f["prompt"], f["negative_prompt"], f["num_steps"],
                 f["guidance_scale"], f["width"], f["height"], seed_val,
                 f["num_images"], mp_text(f["width"], f["height"], mt))
 
@@ -524,8 +580,11 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
 
     refresh.click(on_folder, [folder, mtype], [model, status])
     folder.change(on_folder, [folder, mtype], [model, status])
-    mtype.change(on_type, [mtype, folder], [model, status, steps, cfg_s, neg, w, h, mp])
-    model.change(on_model, [model, mtype], [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp])
+    mtype.change(on_type, [mtype, folder], [model, status, neg])
+    model.change(on_model, [model, mtype, steps, cfg_s, tech_mem, prev_vk],
+                 [status, steps, cfg_s, tech_mem, prev_vk])
+    cfg_pull.click(pull_cfg, [model, mtype],
+                   [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp])
     w.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     h.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     dice.click(lambda: random.randint(0, 2**32 - 1), None, [seed])
