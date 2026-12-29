@@ -197,3 +197,42 @@ def save_config(config: dict, config_path: str | Path) -> None:
     finally:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+
+
+def is_converted(name: str) -> bool:
+    """Имя конвертированной/промежуточной модели, которую не считаем пользовательской."""
+    n = name.lower()
+    return "_bf16" in n or "_converted" in n
+
+
+def find_configs_for_model(model_name: str, model_type: str, configs_dir=None) -> list[Path]:
+    """Единый поиск конфигов для консоли и Web-UI.
+
+    Порядок: точное `<stem>_config.json` → совпадение model_filename →
+    конфиги того же model_type. Случайный первый файл не берётся.
+    """
+    root = Path(configs_dir) if configs_dir is not None else CONFIGS_DIR
+    if not root.is_dir():
+        return []
+    exact = root / f"{Path(model_name).stem}_config.json"
+    ordered, rest = [], []
+    if exact.is_file():
+        ordered.append(exact)
+    for cfg_path in sorted(root.glob("*.json")):
+        if cfg_path == exact or "_presets" in cfg_path.name or is_converted(cfg_path.stem):
+            continue
+        try:
+            model_cfg = load_config(cfg_path).get("model", {}) or {}
+        except Exception:
+            continue
+        if model_cfg.get("model_filename") == model_name:
+            ordered.append(cfg_path)
+        elif model_cfg.get("model_type") == model_type:
+            rest.append(cfg_path)
+    return ordered + rest
+
+
+def find_config_for_model(model_name: str, model_type: str, configs_dir=None):
+    """Первый конфиг из find_configs_for_model() или None."""
+    found = find_configs_for_model(model_name, model_type, configs_dir)
+    return found[0] if found else None

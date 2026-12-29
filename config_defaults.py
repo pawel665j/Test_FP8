@@ -4,9 +4,40 @@ from dataclasses import dataclass
 import json
 from pathlib import Path
 
-from config_loader import CONFIGS_DIR
+from config_loader import CONFIGS_DIR, is_converted
 CONVERTED_SUBDIR = "_converted"
 MAX_MP = 3.63   # общий лимит Web-UI по мегапикселям (для всех моделей)
+DEFAULT_MAX_SEQ_FLUX2 = 2048
+DEFAULT_MAX_SEQ_KREA2 = 512   # native Krea2Pipeline limit; 2048 даёт +11.6s на TE
+DEFAULT_KREA_W8A8 = True
+
+_MAX_SEQ_BY_MODEL = {"flux2": DEFAULT_MAX_SEQ_FLUX2, "krea2": DEFAULT_MAX_SEQ_KREA2}
+
+
+def default_max_seq(model_type: str) -> int:
+    """Единый дефолт max_sequence_length по типу модели."""
+    return _MAX_SEQ_BY_MODEL.get(model_type, DEFAULT_MAX_SEQ_FLUX2)
+
+
+def get_krea_w8a8(cfg: dict | None) -> bool:
+    """Эффективный w8a8 для Krea2: явный false в конфиге уважается."""
+    model_cfg = (cfg or {}).get("model") or {}
+    value = model_cfg.get("w8a8")
+    return DEFAULT_KREA_W8A8 if value is None else bool(value)
+
+
+def get_max_seq(cfg: dict | None, model_type: str) -> int:
+    """Прочитать generation.max_sequence_length с дефолтом по типу модели."""
+    raw = ((cfg or {}).get("generation") or {}).get("max_sequence_length")
+    if raw is None:
+        return default_max_seq(model_type)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as e:
+        raise ValueError(f"max_sequence_length должен быть целым положительным числом: {raw!r}") from e
+    if value <= 0:
+        raise ValueError(f"max_sequence_length должен быть > 0: {value}")
+    return value
 
 GEN_KEYS = ("prompt", "negative_prompt", "width", "height",
             "num_steps", "guidance_scale", "seed", "num_images")
@@ -89,11 +120,6 @@ SIZES = [
 ]
 
 
-def is_converted(name: str) -> bool:
-    n = name.lower()
-    return "_bf16" in n or "_converted" in n
-
-
 def variant(model_type: str, model_name: str = "", explicit: str | None = None) -> str:
     """Вариант модели для пресета.
 
@@ -162,7 +188,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
         "force_fp32": False, "use_safetensors": True, "add_watermark": False,
     }
     if model_type == "krea2":
-        model_cfg["w8a8"] = False
+        model_cfg["w8a8"] = DEFAULT_KREA_W8A8
     return {
         "_comment": f"{model_type} / {variant(model_type, p.name)} — авто-конфиг",
         "devices": {"generation": "cuda:0"},
@@ -173,7 +199,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
             "width": pr["width"], "height": pr["height"],
             "num_steps": pr["num_steps"], "guidance_scale": pr["guidance_scale"],
             "num_images": 1, "seed": None,
-            "max_sequence_length": 2048,
+            "max_sequence_length": default_max_seq(model_type),
         },
         # Справочная секция: генератор её НЕ читает.
         # Реальный шедулер — FlowMatchEulerDiscrete из HF-репо + динамический mu.
@@ -217,7 +243,7 @@ def _fill_generation_defaults(gen: dict, model_type: str, pr: dict) -> list:
             ch.append(f"{k} ← {pr[k]}")
     gen.setdefault("negative_prompt", "")
     gen.setdefault("seed", None)
-    gen.setdefault("max_sequence_length", 2048)
+    gen.setdefault("max_sequence_length", default_max_seq(model_type))
     return ch
 
 
@@ -252,8 +278,8 @@ def _normalize_model_settings(cfg: dict, model_type: str) -> list:
         ch.append(f"torch_dtype {m.get('torch_dtype')} → bfloat16")
         m["torch_dtype"] = "bfloat16"
     if model_type == "krea2" and m.get("w8a8") is None:
-        m["w8a8"] = False
-        ch.append("w8a8 ← false (по умолчанию выключен)")
+        m["w8a8"] = DEFAULT_KREA_W8A8
+        ch.append(f"w8a8 ← {str(DEFAULT_KREA_W8A8).lower()} (по умолчанию)")
     perf = cfg.setdefault("performance", {})
     if perf.get("enable_model_cpu_offload"):
         perf["enable_model_cpu_offload"] = False
