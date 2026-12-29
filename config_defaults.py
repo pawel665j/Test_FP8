@@ -104,14 +104,17 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
     p = Path(model_path)
     pr = preset_for(model_type, p.name, explicit)
     known = model_type in ("flux2", "krea2")
+    model_cfg = {
+        "models_dir": str(p.parent), "model_filename": p.name,
+        "torch_dtype": "bfloat16" if known else "float16",
+        "force_fp32": False, "use_safetensors": True, "add_watermark": False,
+    }
+    if model_type == "krea2":
+        model_cfg["w8a8"] = False
     return {
         "_comment": f"{model_type} / {variant(model_type, p.name)} — авто-конфиг",
         "devices": {"generation": "cuda:0"},
-        "model": {
-            "models_dir": str(p.parent), "model_filename": p.name,
-            "torch_dtype": "bfloat16" if known else "float16",
-            "force_fp32": False, "use_safetensors": True, "add_watermark": False,
-        },
+        "model": model_cfg,
         "generation": {
             "prompt": DEFAULT_PROMPTS.get(model_type, ""),
             "negative_prompt": "",
@@ -180,6 +183,9 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: s
     if model_type in ("flux2", "krea2") and m.get("torch_dtype") != "bfloat16":
         ch.append(f"torch_dtype {m.get('torch_dtype')} → bfloat16")
         m["torch_dtype"] = "bfloat16"
+    if model_type == "krea2" and m.get("w8a8") is None:
+        m["w8a8"] = False
+        ch.append("w8a8 ← false (по умолчанию выключен)")
     perf = cfg.setdefault("performance", {})
     if perf.get("enable_model_cpu_offload"):
         perf["enable_model_cpu_offload"] = False

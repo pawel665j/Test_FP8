@@ -279,7 +279,8 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
 ```
 
 - Дозаполняет пустое (в т.ч. `max_sequence_length = 2048`) и правит опасные значения; валидные значения пользователя не трогает.
-- `make_config()` (`config_defaults.py:103`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
+- Для `krea2` `apply_defaults()` дописывает `model.w8a8 = false`, если ключ отсутствует (явно заданные `true`/`false` не трогает) — поэтому существующие Krea2-конфиги получат этот ключ при следующем авто-нормализующем старте.
+- `make_config()` (`config_defaults.py:103`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`; для `krea2` в `model` сразу включается `w8a8: false`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
 
 ---
 
