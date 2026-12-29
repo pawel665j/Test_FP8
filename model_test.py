@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import time
 from collections import Counter
+from paths import REPORTS_DIR
 from pathlib import Path
 
 from colors import (
@@ -376,8 +377,10 @@ def full_audit(root: Path):
     _save_report(report)
 
 
-def _save_report(report: dict, out: str = "probe_report.json"):
-    Path(out).write_text(
+def _save_report(report: dict, out=None):
+    out = Path(out) if out else REPORTS_DIR / "probe_report.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(
         json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8"
     )
     file_saved(out)

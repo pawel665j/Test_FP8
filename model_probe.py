@@ -24,6 +24,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
+from paths import REPORTS_DIR
+
 try:
     import torch
 except Exception:
@@ -394,18 +396,22 @@ def _build_evidence(suffixes: Set[str], shapes: Dict, model_type: Optional[str],
 # Probe file — один проход: инвентаризация + детекция
 # ============================================================================
 
+_HDR_CACHE: dict[tuple, dict] = {}
+
+
 def read_header(path: Path) -> dict:
-    """Считывает только заголовок safetensors файла.
-    
-    Args:
-        path: Путь к .safetensors файлу
-        
-    Returns:
-        Заголовок (dict key->dict{dtype, data_offsets, shape})
-    """
-    with path.open("rb") as f:
-        (n,) = struct.unpack("<Q", f.read(8))
-        return json.loads(f.read(n))
+    """Считывает заголовок safetensors с кэшем по (path, mtime_ns, size); возвращает копию."""
+    path = Path(path)
+    st = path.stat()
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key not in _HDR_CACHE:
+        with path.open("rb") as f:
+            (n,) = struct.unpack("<Q", f.read(8))
+            _HDR_CACHE[key] = json.loads(f.read(n))
+        if len(_HDR_CACHE) > 32:
+            _HDR_CACHE.clear()
+    return {k: dict(v) if isinstance(v, dict) else v
+            for k, v in _HDR_CACHE[key].items()}
 
 
 def probe_file(path: Path, detect: bool = False) -> dict:
@@ -421,9 +427,7 @@ def probe_file(path: Path, detect: bool = False) -> dict:
     Returns:
         Словарь с метаданными файла
     """
-    with path.open("rb") as f:
-        (n,) = struct.unpack("<Q", f.read(8))
-        hdr = json.loads(f.read(n))
+    hdr = read_header(path)
     meta = hdr.pop("__metadata__", None) or {}
 
     dtypes: Counter = Counter()
@@ -598,7 +602,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Shape-based model detector from safetensors headers.")
     ap.add_argument("roots", nargs="*", type=Path, default=[])
     ap.add_argument("--gpu", help="CUDA device for FP8 scaled_mm test")
-    ap.add_argument("--out", type=Path, default=Path("probe_report.json"))
+    ap.add_argument("--out", type=Path, default=None)
+    args = ap.parse_args()
+    args.out = args.out or (REPORTS_DIR / "probe_report.json")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
     ap.add_argument("--detect", action="store_true", help="Add model/quant detection")
     ap.add_argument("--detect-file", type=Path, help="Analyze one file, print to stdout")
     args = ap.parse_args()

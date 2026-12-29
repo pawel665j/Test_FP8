@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 import torch
 
 from config_loader import load_config, get_device_config, get_config_value, set_config_value, save_config, _SENTINEL
+from paths import OUTPUT_DIR, PROJECT_ROOT, resolve_path
 
 
 class AppConfig:
@@ -36,7 +37,6 @@ class AppConfig:
         # Параметры модели
         self.model_path = self._get_model_path()
         self.model_name = self.model_path.name
-        self.is_sdxl = self._detect_sdxl()
         self.torch_dtype = self._get_dtype()
         
         # Параметры генерации (копируем для удобства)
@@ -54,12 +54,6 @@ class AppConfig:
         filename = self.raw_config["model"]["model_filename"]
         return models_dir / filename
     
-    def _detect_sdxl(self) -> bool:
-        # Определяем SDXL по конфигу или по весам
-        from model_detector import detect_sdxl_from_weights
-        detected = detect_sdxl_from_weights(self.model_path)
-        return detected
-    
     def _get_dtype(self) -> torch.dtype:
         from model_detector import parse_dtype
         dtype_str = self.raw_config["model"].get("torch_dtype", "auto")
@@ -74,19 +68,19 @@ class AppConfig:
         presets_file = self.raw_config.get("presets_file")
         if presets_file:
             candidates = [
-                Path(presets_file),
-	            Path("configs_old") / presets_file,
-	            Path("configs_old/presets") / presets_file,
+                resolve_path(presets_file),
+	            PROJECT_ROOT / "configs_old" / presets_file,
+	            PROJECT_ROOT / "configs_old" / "presets" / presets_file,
             ]
             for c in candidates:
                 if c.exists():
                     return c
         # Автопоиск по имени конфига
         cfg_stem = self.config_path.stem
-        auto_presets = Path("configs_old") / f"{cfg_stem}_presets.json"
+        auto_presets = PROJECT_ROOT / "configs_old" / f"{cfg_stem}_presets.json"
         if auto_presets.exists():
             return auto_presets
-        auto_presets_sub = Path("configs_old/presets") / f"{cfg_stem}_presets.json"
+        auto_presets_sub = PROJECT_ROOT / "configs_old" / "presets" / f"{cfg_stem}_presets.json"
         if auto_presets_sub.exists():
             return auto_presets_sub
         return None
@@ -112,7 +106,7 @@ class AppConfig:
     
     def get_output_dir(self) -> Path:
         """Возвращает директорию вывода (создаёт при необходимости)."""
-        out_dir = Path(self.output.get("output_dir", "output"))
+        out_dir = resolve_path(self.output.get("output_dir") or OUTPUT_DIR)
         out_dir.mkdir(parents=True, exist_ok=True)
         return out_dir
     

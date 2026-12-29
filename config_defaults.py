@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from config_loader import CONFIGS_DIR, is_converted
+from paths import OUTPUT_DIR
 CONVERTED_SUBDIR = "_converted"
 MAX_MP = 3.63   # общий лимит Web-UI по мегапикселям (для всех моделей)
 DEFAULT_MAX_SEQ_FLUX2 = 2048
@@ -208,7 +209,7 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
             "use_dynamic_shifting": known,
             "_note": "informational only",
         },
-        "output": {"output_dir": "S:/test/output",
+        "output": {"output_dir": str(OUTPUT_DIR),
                    "format": "PNG", "quality": 100},
         "performance": {
             "enable_xformers": False, "enable_vae_slicing": True,

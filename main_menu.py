@@ -408,7 +408,7 @@ def run_model_single(model_type: str, detector_type: str, generator_class):
         default_cfg_path = configs_dir / f"{model_path.stem}_config.json"
         template = build_model_config(model_path, detector_type)
         variant = resolve_variant(model_path, template, detector_type)
-        template = build_model_config(model_path, detector_type, variant=variant, output_dir="S:/test/output")
+        template = build_model_config(model_path, detector_type, variant=variant)
         save_config(template, default_cfg_path)
         configs = [default_cfg_path]
 

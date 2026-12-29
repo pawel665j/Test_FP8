@@ -39,8 +39,8 @@ def set_config_value(config: dict, key: str, value: Any) -> None:
         node = node[p]
     node[parts[-1]] = value
 
-# Папка с конфигами (относительно корня проекта)
-CONFIGS_DIR = Path(__file__).parent / "configs"
+# Ре-экспорт из paths.py — остальные модули импортируют CONFIGS_DIR отсюда
+from paths import CONFIGS_DIR, REPORTS_DIR, resolve_path
 
 
 def _strict_pairs(pairs):
@@ -103,7 +103,7 @@ def get_output_dir(config: dict[str, Any]) -> Path:
     Returns:
         Path к директории вывода.
     """
-    output_dir = Path(config["output"]["output_dir"])
+    output_dir = resolve_path(config["output"]["output_dir"])
     output_dir.mkdir(parents=True, exist_ok=True)
     return output_dir
 

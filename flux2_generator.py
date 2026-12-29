@@ -16,6 +16,7 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from config_defaults import get_max_seq
+from paths import MODELS_DIR, resolve_path
 from convert_fp8_checkpoint import convert_checkpoint
 from fp8_cast_fixer import fix_fp8_normalization
 from cpu_workers import get_save_pool, configure
@@ -29,6 +30,11 @@ class Flux2Generator:
         self._loaded = False
         self._device_0 = "cuda:0"
         self._device_1 = "cuda:1"
+        self._gpu_totals = (
+            [(i, torch.cuda.get_device_properties(i).total_memory / 1024**3)
+             for i in range(torch.cuda.device_count())]
+            if torch.cuda.is_available() else []
+        )
         self._blackwell = None
         self._embed_cache = {}          # prompt -> (embeds, aux), tensors на cuda:0
         self._accepts_embeds = None     # поддерживает ли pipe(prompt_embeds=...)
@@ -38,7 +44,7 @@ class Flux2Generator:
 
         from model_variant import infer_variant, resolve_repo
 
-        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
+        self._models_dir = resolve_path(self.cfg.get("model", {}).get("models_dir") or MODELS_DIR)
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
         self.model_path = self._models_dir / self._model_filename
         v, src = infer_variant("flux2", self.model_path, self.cfg)
@@ -62,8 +68,7 @@ class Flux2Generator:
         info(f"BF16: {'YES' if self._blackwell.bf16_supported else 'NO'}")
 
     def _report_vram(self):
-        for i in range(torch.cuda.device_count()):
-            total = torch.cuda.get_device_properties(i).total_memory / 1024**3
+        for i, total in self._gpu_totals:
             allocated = torch.cuda.memory_allocated(i) / 1024**3
             reserved = torch.cuda.memory_reserved(i) / 1024**3
             info(f"GPU{i}: {allocated:.1f}/{total:.1f} GB allocated, {reserved:.1f} GB reserved")
@@ -198,7 +203,6 @@ class Flux2Generator:
     def _decode_safe(self, vae, orig, z, *a, **kw):
         """GPU1 → GPU0 → CPU. Латенты в RAM, на диск — только при провале."""
         from torch.nn.attention import sdpa_kernel, SDPBackend
-        keep = z.detach().to("cpu")     # живёт до конца декода
         backends = [SDPBackend.FLASH_ATTENTION, SDPBackend.EFFICIENT_ATTENTION,
                     SDPBackend.MATH, SDPBackend.CUDNN_ATTENTION]
         last = None
@@ -222,6 +226,7 @@ class Flux2Generator:
                 torch.cuda.empty_cache()
         if self._lat_sink is not None:
             try:
+                keep = z.detach().to("cpu")
                 torch.save({"latents": keep, **self._lat_meta}, self._lat_sink)
                 warning(f"декод провален; латенты сохранены: {self._lat_sink}")
             except Exception as e:
@@ -300,10 +305,9 @@ class Flux2Generator:
             torch.cuda.synchronize()
             elapsed = start.elapsed_time(end) / 1000.0   # правильный порядок!
 
-            for gi in range(torch.cuda.device_count()):
+            for gi, total in self._gpu_totals:
                 alloc = torch.cuda.memory_allocated(gi) / 1024**3
                 peak = torch.cuda.max_memory_allocated(gi) / 1024**3
-                total = torch.cuda.get_device_properties(gi).total_memory / 1024**3
                 info(f"GPU{gi}: {alloc:.1f}/{total:.1f} GB (peak: {peak:.1f})")
 
             # PNG-сжатие уезжает на CPU-пул → GPU0 сразу считает следующую

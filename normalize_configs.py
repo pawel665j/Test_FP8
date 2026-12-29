@@ -11,10 +11,11 @@ from collections import OrderedDict
 from typing import Any
 
 from config_loader import CONFIGS_DIR, load_config, save_config
+from paths import MODELS_DIR, OUTPUT_DIR, resolve_path
 
 BASE_CONFIGS_DIR = CONFIGS_DIR / "base"
 
-DEFAULT_MODELS_DIR = os.environ.get("SD_MODELS_DIR", "S:/test/models/checkpoints")
+DEFAULT_MODELS_DIR = str(MODELS_DIR)
 
 # === FUNCTIONS ===
 
@@ -25,6 +26,7 @@ def set_models_dir(path: str) -> None:
     global _models_dir
     _models_dir = path
     os.environ["SD_MODELS_DIR"] = path
+    os.environ["FLUX_MODELS_DIR"] = path
 
 def get_models_dir() -> str:
     """Get the current models directory path."""
@@ -151,13 +153,8 @@ def fix_scheduler() -> list[Path]:
 
 
 def fix_output_dirs() -> list[Path]:
-    """Обновляет output_dir во всех конфигах: убирает суффикс типа модели.
-    
-    Было:  S:/test/output/flux2
-    Стало: S:/test/output
-    
-    Возвращает список обновлённых файлов.
-    """
+    """Чинит output_dir: суффикс модели долой, мёртвый диск → OUTPUT_DIR,
+    относительный путь → от корня проекта. Живые явные пути не трогаем."""
     from config_defaults import is_converted
     updated: list[Path] = []
     for cfg_path in CONFIGS_DIR.glob("*.json"):
@@ -165,11 +162,17 @@ def fix_output_dirs() -> list[Path]:
             continue
         try:
             cfg = load_config(cfg_path)
-
             old_out = cfg.get("output", {}).get("output_dir", "")
-            new_out = str(Path(old_out).parent) if old_out.startswith("S:/test/output/") else old_out
-
-            if old_out and old_out != new_out:
+            if not old_out:
+                new_out = str(OUTPUT_DIR)
+            else:
+                p = Path(old_out)
+                if p.name.lower() in ("flux2", "krea2", "flux", "sdxl"):
+                    p = p.parent                      # …/output/flux2 → …/output
+                if p.drive and not Path(p.drive + "/").exists():
+                    p = OUTPUT_DIR                    # диска больше нет → дефолт
+                new_out = str(resolve_path(p))
+            if new_out != old_out:
                 cfg.setdefault("output", {})["output_dir"] = new_out
                 save_config(cfg, cfg_path)
                 print(f"[~] {cfg_path.name}: output_dir '{old_out}' → '{new_out}'")

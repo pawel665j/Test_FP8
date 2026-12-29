@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from paths import PROJECT_ROOT
 
 # === Версии torch/torchvision по cu-backend ===
 # torchvision==0.29.2+cu132 существует ТОЛЬКО на PyTorch index, не на PyPI!
@@ -312,13 +313,14 @@ def install_dependencies(venv_python: str, backend: str, verbose: bool = True) -
     return True
 
 
-def ensure_venv(venv_dir: str = ".venv", verbose: bool = True) -> str | None:
+def ensure_venv(venv_dir: str | None = None, verbose: bool = True) -> str | None:
     """Создаёт .venv если нет, возвращает абсолютный путь к python.
 
     Returns:
         Абсолютный путь к python или None при ошибке
     """
-    venv_python = Path(venv_dir) / "Scripts" / "python.exe" if os.name == "nt" else Path(venv_dir) / "bin" / "python"
+    base = Path(venv_dir) if venv_dir else PROJECT_ROOT / ".venv"
+    venv_python = base / "Scripts" / "python.exe" if os.name == "nt" else base / "bin" / "python"
 
     if venv_python.exists():
         if verbose:
@@ -340,7 +342,7 @@ def ensure_venv(venv_dir: str = ".venv", verbose: bool = True) -> str | None:
                 "irm https://astral.sh/uv/install.ps1 | iex"
             ])
 
-        result = subprocess.run(["uv", "venv", venv_dir])
+        result = subprocess.run(["uv", "venv", str(base)])
         if result.returncode != 0:
             if verbose:
                 print("[FATAL] Не удалось создать .venv.")

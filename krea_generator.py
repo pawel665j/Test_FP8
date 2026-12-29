@@ -15,6 +15,7 @@ torch.set_float32_matmul_precision('high')
 from colors import section, info, warning, success, error
 from blackwell_optimizer import BlackwellOptimizer
 from config_defaults import get_krea_w8a8, get_max_seq
+from paths import MODELS_DIR, resolve_path
 from cpu_workers import configure
 from krea2_fp8_native import load_krea2_native, restore_devices
 
@@ -31,9 +32,14 @@ class KreaGenerator:
         self._parked = False
         self._device_0 = "cuda:0"
         self._device_1 = "cuda:1"
+        self._gpu_totals = (
+            [(i, torch.cuda.get_device_properties(i).total_memory / 1024**3)
+             for i in range(torch.cuda.device_count())]
+            if torch.cuda.is_available() else []
+        )
         self._blackwell = None
 
-        self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
+        self._models_dir = resolve_path(self.cfg.get("model", {}).get("models_dir") or MODELS_DIR)
         configure(self.cfg.get("performance", {}), str(self._models_dir))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "krea2_turbo_fp8_scaled.safetensors")
         self.model_path = self._models_dir / self._model_filename
@@ -41,7 +47,7 @@ class KreaGenerator:
         # Определяем variant: config → metadata → default
         from model_variant import infer_variant, is_distilled_flag, resolve_repo
 
-        components_dir = Path(self.cfg.get("model", {}).get("components_dir", "S:/test/models"))
+        components_dir = resolve_path(self.cfg.get("model", {}).get("components_dir") or MODELS_DIR)
         v, src = infer_variant("krea2", self.model_path, self.cfg)
         if v == "turbo":
             self._is_turbo = True
@@ -66,8 +72,7 @@ class KreaGenerator:
              f"FP8: {'YES' if self._blackwell.fp8_supported else 'NO'}")
 
     def _report_vram(self):
-        for i in range(torch.cuda.device_count()):
-            total = torch.cuda.get_device_properties(i).total_memory / 1024**3
+        for i, total in self._gpu_totals:
             alloc = torch.cuda.memory_allocated(i) / 1024**3
             info(f"GPU{i}: {alloc:.1f}/{total:.1f} GB allocated")
 
@@ -76,7 +81,6 @@ class KreaGenerator:
                                AutoencoderKLQwenImage, FlowMatchEulerDiscreteScheduler)
         from transformers import Qwen3VLModel, AutoTokenizer
         from diffusers.utils import logging as dlogging
-        from safetensors.torch import load_file as safe_load_file
         dlogging.set_verbosity_error()
 
         gc.collect(); torch.cuda.empty_cache()
@@ -172,6 +176,33 @@ class KreaGenerator:
                            quality=self.app_config.get_output_quality())
         generated = []
 
+        auto_view = self.cfg.get("output", {}).get("auto_view", True)
+        viewer_notify = None
+        if auto_view:
+            import importlib.util
+            if importlib.util.find_spec("image_viewer") is not None:
+                try:
+                    from image_viewer import notify as viewer_notify
+                except Exception as e:
+                    warning(f"viewer: {e}")
+            else:
+                warning("image_viewer не найден — auto_view отключён")
+        spool_dir = str(out_dir.parent / "_viewer")
+
+        from krea2_fp8_native import w8a8_report
+        w8a8_initial = w8a8_report(pipe.transformer)
+        print("[w8a8] load:", w8a8_initial)
+
+        with torch.inference_mode():
+            pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1),
+                                        max_sequence_length=self._max_seq)
+            pe, pm = pe.to(self._device_0), pm.to(self._device_0)
+            npe = npm = None
+            if guidance_scale > 0 and negative_prompt:      # Krea2: CFG при >0
+                npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1),
+                                              max_sequence_length=self._max_seq)
+                npe, npm = npe.to(self._device_0), npm.to(self._device_0)
+
         for i in range(num_images):
             current_seed = seed + i if seed is not None else random.SystemRandom().randint(10**15, 10**16 - 1)
             section(f"IMAGE {i+1}/{num_images}", "🖼️")
@@ -181,28 +212,22 @@ class KreaGenerator:
             t0.record()
             with torch.inference_mode():
                 gen = torch.Generator(device=self._device_0).manual_seed(current_seed)
-                # Пред-кодирование на cuda:1 -> перенос на cuda:0 (иначе device-mismatch в цикле)
-                pe, pm = pipe.encode_prompt(prompt, device=torch.device(self._device_1),
-                                            max_sequence_length=self._max_seq)
-                pe, pm = pe.to(self._device_0), pm.to(self._device_0)
-                npe = npm = None
-                if guidance_scale > 0 and negative_prompt:      # Krea2: CFG при >0
-                    npe, npm = pipe.encode_prompt(negative_prompt, device=torch.device(self._device_1),
-                                                  max_sequence_length=self._max_seq)
-                    npe, npm = npe.to(self._device_0), npm.to(self._device_0)
                 result = pipe(
                     prompt=None, prompt_embeds=pe, prompt_embeds_mask=pm,
                     negative_prompt_embeds=npe, negative_prompt_embeds_mask=npm,
                     width=width, height=height, num_inference_steps=num_steps,
                     guidance_scale=guidance_scale, generator=gen, output_type="pil")
-            from krea2_fp8_native import w8a8_report
-            print("[w8a8]", w8a8_report(self._pipe.transformer))
             t1.record(); torch.cuda.synchronize()
             elapsed = t0.elapsed_time(t1) / 1000.0              # знак исправлен
 
-            for gi in range(torch.cuda.device_count()):
+            if i == 0:
+                w8a8_after = w8a8_report(self._pipe.transformer)
+                if w8a8_after != w8a8_initial:
+                    print("[w8a8] first frame:", w8a8_after)
+
+            for gi, total in self._gpu_totals:
                 info(f"GPU{gi}: {torch.cuda.memory_allocated(gi)/1024**3:.1f}/"
-                     f"{torch.cuda.get_device_properties(gi).total_memory/1024**3:.1f} GB "
+                     f"{total:.1f} GB "
                      f"(peak: {torch.cuda.max_memory_allocated(gi)/1024**3:.1f})")
 
             image = result.images[0]
@@ -216,9 +241,8 @@ class KreaGenerator:
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
 
-            if self.cfg.get("output", {}).get("auto_view", True):
+            if auto_view and viewer_notify is not None:
                 try:
-                    from image_viewer import notify as viewer_notify
                     viewer_notify({
                         "image": str(output_path), "prompt": prompt,
                         "negative_prompt": negative_prompt or "",
@@ -229,7 +253,7 @@ class KreaGenerator:
                         "sampler": "euler (flow-match)",
                         "schedule": "mu=1.15" if self._is_turbo else "resolution shift",
                         "elapsed": elapsed,
-                        "spool": str(Path(self.app_config.get_output_dir()).parent / "_viewer"),
+                        "spool": spool_dir,
                     })
                 except Exception as e:
                     warning(f"viewer: {e}")
