@@ -75,7 +75,7 @@ uv venv .venv
 | Модель | GPU 0 | GPU 1 |
 |--------|-------|-------|
 | **FLUX.2 Klein** | ~9–10 GB (FP8 DiT) | ~8 GB (NF4 TE + VAE BF16) |
-| **Krea2 Turbo** | ~10 GB (FP8 W8A8 DiT) | ~10 GB (Qwen3-VL-4B + VAE BF16) |
+| **Krea2 Turbo** | ~10 GB (FP8 DiT, W8A8 off) | ~10 GB (Qwen3-VL-4B + VAE BF16) |
 
 Точная раскладка и декод VAE — в `docs/generation_flux2.md` и `docs/generation_krea2.md`.
 

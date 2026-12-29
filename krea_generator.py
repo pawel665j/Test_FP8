@@ -101,13 +101,13 @@ class KreaGenerator:
         info(f"Model: {self._model_filename}  ({self.model_path.stat().st_size/1024**3:.1f} GB)")
         info(f"Variant: {'turbo (8/0.0)' if self._is_turbo else 'raw (28/4.5)'}  repo={self._repo}")
 
-        # --- GPU 0/1: transformer (нативный FP8 W8A8) ---
+        # --- GPU 0/1: transformer (FP8; W8A8 опционально, по умолчанию выключен) ---
         k_cfg = Krea2Transformer2DModel.load_config(
             self._repo, subfolder="transformer")
         mc = self.cfg.get("model", {})
         transformer, rep = load_krea2_native(
             self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
-            w8a8=bool(mc.get("w8a8", True)),
+            w8a8=bool(mc.get("w8a8", False)),
             blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
         success(f"Transformer: {rep['storage_gib']} GiB fp8 | W8A8={rep['w8a8']} | "
                 f"reshape={rep['reshaped']} | bit-exact={rep['bitexact']}")

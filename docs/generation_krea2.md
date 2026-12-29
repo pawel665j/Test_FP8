@@ -125,12 +125,12 @@ def _build_pipeline(self):
     self._init_blackwell(0)
     # проверка существования self.model_path
 
-    # 1. Transformer из single-file: нативный FP8 W8A8
+    # 1. Transformer из single-file: FP8; W8A8 опционально (по умолчанию выключен)
     k_cfg = Krea2Transformer2DModel.load_config(self._repo, subfolder="transformer")
     mc = self.cfg.get("model", {})
     transformer, rep = load_krea2_native(
         self.model_path, k_cfg, dev0=self._device_0, dev1=self._device_1,
-        w8a8=bool(mc.get("w8a8", True)),
+        w8a8=bool(mc.get("w8a8", False)),
         blocks_on_gpu1=int(mc.get("blocks_on_gpu1", 0)))
 
     # 2. Qwen-Image VAE → GPU 1, decode возвращает sample на GPU0
@@ -507,6 +507,7 @@ _install(parent, scale, w8a8)
 # w8a8=True и скалярный скейл → torch._scaled_mm; при ошибке — fallback + _k2_w8a8=False
 # w8a8=False → сразу fwd_plain
 ```
+В `krea_generator.py` по умолчанию `w8a8=False` (берётся из `model.w8a8` в конфиге): W8A8 снижает качество и на 2×RTX 5060 Ti почти не ускоряет генерацию (rowwise `_scaled_mm` не поддерживается).
 
 ### 3. Negative prompt (только при CFG > 0)
 ```python
