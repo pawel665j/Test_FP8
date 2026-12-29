@@ -1,7 +1,11 @@
 """test_rowwise_install.py — оракул v2: ловит ТИХИЙ откат в plain."""
-import sys, torch, torch.nn.functional as F
+import sys, inspect, torch, torch.nn.functional as F
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 from krea2_fp8_native import _install, w8a8_report
+
+# provenance — раз и навсегда закрывает класс недоумений
+print("module:", inspect.getmodule(_install).__file__)
+print("fold в коде:", "fold" in inspect.getsource(_install))
 
 dev, FAST = "cuda:0", {"tensor", "naked", "row"}
 EXPECT = {"row": "row", "tensor": "tensor", "naked": "naked", "exotic": "plain"}
