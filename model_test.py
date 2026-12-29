@@ -80,9 +80,11 @@ def print_repo_status(repo_id: str, models_dir=None) -> bool:
 # ── Вердикт: model_type → загрузчик / пайплайн / TE ──────────────────────────
 LOADER_MAP = {
     "flux2": dict(
-        loader="convert FP8→BF16 → from_config(config=REPO) + load_state_dict(assign=True) + enable_layerwise_casting(fp8, bf16)",
-        pipeline="Flux2KleinPipeline (klein) / Flux2Pipeline (dev)",
-        te="Qwen3-8B (klein) / Mistral3-24B (dev)",
+        loader="Blackwell: flux2_fp8_native.load_transformer_fp8() (FP8 native scaled_mm); "
+               "fallback: convert FP8→BF16 + from_config + load_state_dict(assign=True) + "
+               "enable_layerwise_casting(fp8, bf16)",
+        pipeline="Flux2KleinPipeline",
+        te="Qwen3-8B (NF4)",
         note="НЕ FluxTransformer2DModel — это класс FLUX.1, упадёт KeyError 'time_in.in_layer.bias'.",
     ),
     "flux": dict(
@@ -92,10 +94,10 @@ LOADER_MAP = {
         note="FLUX.1 dev/schnell (double_blocks + single_transformer_blocks).",
     ),
     "krea2": dict(
-        loader="KreaGenerator (ваш кастомный)",
-        pipeline="—",
-        te="Qwen (см. model_architecture_krea_qwen)",
-        note="Сигнатура: txtfusion + mod.lin.",
+        loader="Krea2Transformer2DModel + load_krea2_native() (single-file, W8A8 / plain)",
+        pipeline="Krea2Pipeline",
+        te="Qwen3-VL-4B (BF16)",
+        note="Сигнатура: txtfusion. + last.modulation. (RULES); VAE/TE — GPU1, transformer — GPU0.",
     ),
     "sdxl": dict(
         loader="StableDiffusionXLPipeline.from_single_file",

@@ -160,18 +160,18 @@ def print_entry(entry: dict, recipes: Counter, fmt: tuple, model_dir=None):
 
 | Ключ | loader | pipeline | te | note |
 |------|--------|----------|----|------|
-| `flux2` | `convert FP8→BF16 → from_config(config=REPO) + load_state_dict(assign=True) + enable_layerwise_casting(fp8, bf16)` | `Flux2KleinPipeline (klein) / Flux2Pipeline (dev)` | `Qwen3-8B (klein) / Mistral3-24B (dev)` | `НЕ FluxTransformer2DModel — это класс FLUX.1, упадёт KeyError 'time_in.in_layer.bias'.` |
+| `flux2` | `Blackwell: flux2_fp8_native.load_transformer_fp8() (FP8 native scaled_mm); fallback: convert FP8→BF16 + from_config + load_state_dict(assign=True) + enable_layerwise_casting(fp8, bf16)` | `Flux2KleinPipeline` | `Qwen3-8B (NF4)` | `НЕ FluxTransformer2DModel — это класс FLUX.1, упадёт KeyError 'time_in.in_layer.bias'.` |
 | `flux` | `FluxTransformer2DModel.from_single_file` | `FluxPipeline` | `CLIP-L + T5-XXL` | FLUX.1 dev/schnell |
-| `krea2` | `KreaGenerator (ваш кастомный)` | `—` | `Qwen (см. model_architecture_krea_qwen)` | `Сигнатура: txtfusion + mod.lin.` |
+| `krea2` | `Krea2Transformer2DModel + load_krea2_native() (single-file, W8A8 / plain)` | `Krea2Pipeline` | `Qwen3-VL-4B (BF16)` | `Сигнатура: txtfusion. + last.modulation. (RULES); VAE/TE — GPU1, transformer — GPU0.` |
 | `sdxl` | `StableDiffusionXLPipeline.from_single_file` | `SDXL` | `CLIP-L + CLIP-G` | — |
 | `sd15` | `StableDiffusionPipeline.from_single_file` | `SD 1.5` | `CLIP-L` | — |
 | `sd3` | `StableDiffusion3Pipeline` | `SD3` | `CLIP-L/G + T5` | — |
 | `qwen_image` | `QwenImagePipeline` | `Qwen-Image` | `Qwen2.5-VL` | — |
 | `flux3` | `experimental` | `—` | `—` | FLUX.3 — поддержка свежая |
 
-> ⚠️ `LOADER_MAP["flux2"]` и `LOADER_MAP["krea2"]` — справочные строки из более ранней версии. Фактически:
-> - FLUX.2 на Blackwell загружается через `flux2_fp8_native.load_transformer_fp8()` (FP8 native `_scaled_mm`), а `enable_layerwise_casting` — только fallback при отсутствии FP8;
-> - Krea2 определяется правилом `RULES`: `txtfusion.` + `last.modulation.`, а не `mod.lin` (см. `search.md`).
+> `LOADER_MAP` — справочные строки для вывода вердикта в `print_entry()`; на выбор загрузчика и генерацию они не влияют. Актуальные значения:
+> - FLUX.2 на Blackwell — `flux2_fp8_native.load_transformer_fp8()` (FP8 native `_scaled_mm`), fallback — `enable_layerwise_casting(fp8, bf16)`;
+> - Krea2 — `Krea2Transformer2DModel` + `load_krea2_native()` (W8A8/plain), правило `RULES`: `txtfusion.` + `last.modulation.` (см. `search.md`).
 
 ---
 
