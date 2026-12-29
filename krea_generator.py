@@ -21,9 +21,6 @@ from krea2_fp8_native import load_krea2_native, restore_devices
 class KreaGenerator:
     # Компоненты (TE/VAE/tokenizer/scheduler) — из diffusers-репо Krea2.
     # Трансформер — из локального single-file.
-    REPO_TURBO = "CalamitousFelicitousness/Krea-2-Turbo-Diffusers"
-    REPO_RAW   = "CalamitousFelicitousness/Krea-2-Base-Diffusers"
-
     def __init__(self, app_config):
         self.app_config = app_config
         self.cfg = app_config.raw_config
@@ -40,33 +37,22 @@ class KreaGenerator:
         self.model_path = self._models_dir / self._model_filename
 
         # Определяем variant: config → metadata → default
+        from model_variant import infer_variant, is_distilled_flag, resolve_repo
+
         components_dir = Path(self.cfg.get("model", {}).get("components_dir", "S:/test/models"))
-        v = self.cfg.get("model", {}).get("variant", "")
-        flag = None
-        try:
-            from safetensors import safe_open
-            with safe_open(str(self.model_path), framework="pt") as f:
-                md = f.metadata() or {}
-            flag = md.get("krea2_is_distilled") or md.get("is_distilled")
-        except Exception:
-            pass
+        v, src = infer_variant("krea2", self.model_path, self.cfg)
         if v == "turbo":
-            self._is_turbo, src = True, "config"
-        elif flag is not None:
-            self._is_turbo, src = str(flag).lower() != "false", "metadata"
+            self._is_turbo = True
         else:
-            self._is_turbo, src = True, "default(turbo)"
+            flag = is_distilled_flag(self.model_path)
+            if flag is not None:
+                self._is_turbo, src = flag, "metadata"
+            else:
+                self._is_turbo, src = True, "default(turbo)"
         info(f"is_distilled={self._is_turbo} (источник: {src})")
-        _name = "Krea-2-Turbo-Diffusers" if self._is_turbo else "Krea-2-Base-Diffusers"
-        # Приоритет: локальная папка > HF-кэш
-        self._repo = f"CalamitousFelicitousness/{_name}"
-        for _cand in (components_dir.parent / _name,  # S:\test\models\Krea-2-...
-                      components_dir / _name,         # S:\test\models\Krea-2-...
-                      self._models_dir.parent / _name):
-            if (_cand / "model_index.json").exists() or (_cand / "transformer" / "config.json").exists():
-                self._repo = str(_cand)
-                info(f"is_distilled={self._is_turbo} (источник: локальная папка {self._repo})")
-                break
+        self._repo, _local = resolve_repo("krea2", self._is_turbo, self._models_dir, components_dir)
+        if _local is not None:
+            info(f"is_distilled={self._is_turbo} (источник: локальная папка {self._repo})")
         else:
             info(f"is_distilled={self._is_turbo} (источник: HF-кэш {self._repo})")
 
@@ -168,7 +154,7 @@ class KreaGenerator:
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
         pipe = self.ensure_on_gpu()
 
-        from saves import ImageSaver
+        from saves import ImageSaver, GenerationMetadata
         out_dir = Path(self.app_config.get_output_dir()); out_dir.mkdir(parents=True, exist_ok=True)
         saver = ImageSaver(output_dir=out_dir, fmt=self.app_config.get_output_format(),
                            quality=self.app_config.get_output_quality())
@@ -206,11 +192,13 @@ class KreaGenerator:
                      f"(peak: {torch.cuda.max_memory_allocated(gi)/1024**3:.1f})")
 
             image = result.images[0]
-            output_path = saver.save_image(
-                image=image, prompt=prompt, negative_prompt=negative_prompt or "",
-                model_name=model_name, num_steps=num_steps, guidance_scale=guidance_scale,
-                seed=current_seed, width=width, height=height,
-                sampler_name="euler (flow-match)", is_sdxl=False)
+            meta = GenerationMetadata(
+                prompt=prompt, negative_prompt=negative_prompt or "",
+                model_name=model_name, num_steps=num_steps,
+                guidance_scale=guidance_scale, seed=current_seed, width=width,
+                height=height, sampler_name="euler (flow-match)",
+            )
+            output_path = saver.save_image(image, meta)
             generated.append(str(output_path))
             success(f"{elapsed:.1f}s -> {output_path}")
 

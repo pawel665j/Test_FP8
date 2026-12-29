@@ -6,6 +6,7 @@
     JPEG -> EXIF UserComment (piexif)
     WEBP -> EXIF UserComment (piexif)
 """
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -15,11 +16,31 @@ from PIL.PngImagePlugin import PngInfo
 from preview import Previewer
 _PREVIEW = Previewer()
 
+
+def set_preview_enabled(enabled: bool) -> None:
+    """Публичный переключатель Tk-превью (использует web-UI)."""
+    _PREVIEW.enabled = bool(enabled)
+
 try:
     import piexif
     import piexif.helper
 except ImportError:
     piexif = None
+
+
+@dataclass(frozen=True)
+class GenerationMetadata:
+    """Parameter Object для ImageSaver.save_image."""
+    prompt: str
+    negative_prompt: str = ""
+    model_name: str = ""
+    num_steps: int = 0
+    guidance_scale: float = 0.0
+    seed: int = 0
+    width: int = 0
+    height: int = 0
+    sampler_name: str = ""
+    is_sdxl: bool = False
 
 
 class ImageSaver:
@@ -57,35 +78,22 @@ class ImageSaver:
             }
         })
 
-    def save_image(
-        self,
-        image: Image.Image,
-        prompt: str,
-        negative_prompt: str,
-        model_name: str,
-        num_steps: int,
-        guidance_scale: float,
-        seed: int,
-        width: int,
-        height: int,
-        sampler_name: str,
-        is_sdxl: bool = False,
-    ) -> Path:
+    def save_image(self, image: Image.Image, meta: GenerationMetadata) -> Path:
         """Сохраняет изображение с метаданными. Возвращает путь к файлу."""
         timestamp = datetime.now().strftime("%d%m%y_%H%M")
-        seed_short = str(seed)[:6]
-        suffix = "_xl" if is_sdxl else ""
+        suffix = "_xl" if meta.is_sdxl else ""
         ext_map = {"JPEG": ".jpeg", "JPG": ".jpg", "PNG": ".png", "WEBP": ".webp"}
         ext = ext_map.get(self.fmt, ".png")
         output_path = self._unique_path(f"{timestamp}{suffix}", ext)
 
         sd_metadata = (
-            f"{prompt}\n"
-            f"Negative prompt: {negative_prompt}\n"
-            f"Steps: {num_steps}, Sampler: {sampler_name}, "
+            f"{meta.prompt}\n"
+            f"Negative prompt: {meta.negative_prompt}\n"
+            f"Steps: {meta.num_steps}, Sampler: {meta.sampler_name}, "
             f"Schedule: flow-match (dynamic shift), "
-            f"CFG scale: {guidance_scale}, Seed: {seed}, Size: {width}x{height}, "
-            f"Model: {model_name}"
+            f"CFG scale: {meta.guidance_scale}, Seed: {meta.seed}, "
+            f"Size: {meta.width}x{meta.height}, "
+            f"Model: {meta.model_name}"
         )
 
         if self.fmt == "PNG":

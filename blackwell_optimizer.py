@@ -24,6 +24,7 @@ class BlackwellOptimizer:
         self._fp8_supported = False
         self._bf16_supported = False
         self._initialized = False
+        self._fp8_working = False
         
         # FP8 типы (могут отсутствовать в старых PyTorch)
         self.FP8_E4M3FN = None

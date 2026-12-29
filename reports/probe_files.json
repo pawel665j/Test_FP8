@@ -1,0 +1,1789 @@
+{
+  "files": [
+    {
+      "name": "AnalogMadness_Krea-Turbo_v4_FP8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 11.94,
+      "tensors": 431,
+      "dtypes": {
+        "F8_E4M3": 431
+      },
+      "gb_by_dtype": {
+        "F8_E4M3": 11.94
+      },
+      "prefixes": {
+        "blocks": 364,
+        "txtfusion": 49,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2,
+        "model_sampling": 1
+      },
+      "scale_keys_sample": [
+        "blocks.0.attn.qknorm.knorm.scale",
+        "blocks.0.attn.qknorm.qnorm.scale",
+        "blocks.0.postnorm.scale",
+        "blocks.0.prenorm.scale",
+        "blocks.1.attn.qknorm.knorm.scale",
+        "blocks.1.attn.qknorm.qnorm.scale",
+        "blocks.1.postnorm.scale",
+        "blocks.1.prenorm.scale",
+        "blocks.10.attn.qknorm.knorm.scale",
+        "blocks.10.attn.qknorm.qnorm.scale"
+      ],
+      "scale_keys_total": 130,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 431,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale",
+          "blocks.0.attn.wk.weight",
+          "blocks.0.attn.wo.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_noscale": 264
+        },
+        "examples": {
+          "fp8_noscale": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "Animosity_Krea2_V2.0_bf16.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 24.48,
+      "tensors": 430,
+      "dtypes": {
+        "F32": 174,
+        "BF16": 256
+      },
+      "gb_by_dtype": {
+        "F32": 1.2,
+        "BF16": 23.28
+      },
+      "prefixes": {
+        "blocks": 364,
+        "txtfusion": 49,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2
+      },
+      "scale_keys_sample": [
+        "blocks.0.attn.qknorm.knorm.scale",
+        "blocks.0.attn.qknorm.qnorm.scale",
+        "blocks.0.postnorm.scale",
+        "blocks.0.prenorm.scale",
+        "blocks.1.attn.qknorm.knorm.scale",
+        "blocks.1.attn.qknorm.qnorm.scale",
+        "blocks.1.postnorm.scale",
+        "blocks.1.prenorm.scale",
+        "blocks.10.attn.qknorm.knorm.scale",
+        "blocks.10.attn.qknorm.qnorm.scale"
+      ],
+      "scale_keys_total": 130,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "F32",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "BF16",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": null,
+      "suffixes_count": 430,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale",
+          "blocks.0.attn.wk.weight",
+          "blocks.0.attn.wo.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_F32": 8,
+          "plain_BF16": 256
+        },
+        "examples": {
+          "plain_F32": {
+            "key": "first",
+            "weight": [
+              "F32",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "Animosity_Krea2_V2.0_fp8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 12.24,
+      "tensors": 942,
+      "dtypes": {
+        "F32": 421,
+        "BF16": 9,
+        "F8_E4M3": 256,
+        "U8": 256
+      },
+      "gb_by_dtype": {
+        "F32": 0.01,
+        "BF16": 0.6,
+        "F8_E4M3": 11.64,
+        "U8": 0.0
+      },
+      "prefixes": {
+        "blocks": 812,
+        "txtfusion": 113,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2
+      },
+      "scale_keys_sample": [
+        "blocks.0.postnorm.scale",
+        "blocks.0.prenorm.scale",
+        "blocks.1.postnorm.scale",
+        "blocks.1.prenorm.scale",
+        "blocks.10.postnorm.scale",
+        "blocks.10.prenorm.scale",
+        "blocks.11.postnorm.scale",
+        "blocks.11.prenorm.scale",
+        "blocks.12.postnorm.scale",
+        "blocks.12.prenorm.scale"
+      ],
+      "scale_keys_total": 386,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 942,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.comfy_quant",
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.gate.weight_scale",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 8,
+          "fp8_tensorwise": 256
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "first",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          },
+          "fp8_tensorwise": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 256
+      }
+    },
+    {
+      "name": "CyberRealistic_Krea2_V3.0_fp8_e4m3.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 12.56,
+      "tensors": 1102,
+      "dtypes": {
+        "F32": 448,
+        "BF16": 206,
+        "F8_E4M3": 224,
+        "U8": 224
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 1.24,
+        "F8_E4M3": 11.32,
+        "U8": 0.0
+      },
+      "prefixes": {
+        "model": 1102
+      },
+      "scale_keys_sample": [
+        "model.diffusion_model.blocks.0.attn.gate.input_scale",
+        "model.diffusion_model.blocks.0.attn.gate.weight_scale",
+        "model.diffusion_model.blocks.0.attn.wk.input_scale",
+        "model.diffusion_model.blocks.0.attn.wk.weight_scale",
+        "model.diffusion_model.blocks.0.attn.wo.input_scale",
+        "model.diffusion_model.blocks.0.attn.wo.weight_scale",
+        "model.diffusion_model.blocks.0.attn.wq.input_scale",
+        "model.diffusion_model.blocks.0.attn.wq.weight_scale",
+        "model.diffusion_model.blocks.0.attn.wv.input_scale",
+        "model.diffusion_model.blocks.0.attn.wv.weight_scale"
+      ],
+      "scale_keys_total": 578,
+      "largest": [
+        {
+          "key": "model.diffusion_model.tproj.1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "model.diffusion_model.blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "model.diffusion_model.blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "model.diffusion_model.blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "model.diffusion_model.blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 1102,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.comfy_quant",
+          "blocks.0.attn.gate.input_scale",
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.gate.weight_scale",
+          "blocks.0.attn.qknorm.knorm.scale"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_tensorwise": 224,
+          "plain_BF16": 40
+        },
+        "examples": {
+          "fp8_tensorwise": {
+            "key": "model.diffusion_model.blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "model.diffusion_model.first",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 224
+      }
+    },
+    {
+      "name": "flux-2-klein-9b-fp8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 8.79,
+      "tensors": 425,
+      "dtypes": {
+        "F32": 224,
+        "BF16": 89,
+        "F8_E4M3": 112
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 0.66,
+        "F8_E4M3": 8.12
+      },
+      "prefixes": {
+        "double_blocks": 224,
+        "single_blocks": 192,
+        "final_layer": 2,
+        "time_in": 2,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "img_in": 1,
+        "single_stream_modulation": 1
+      },
+      "scale_keys_sample": [
+        "double_blocks.0.img_attn.proj.input_scale",
+        "double_blocks.0.img_attn.proj.weight_scale",
+        "double_blocks.0.img_attn.qkv.input_scale",
+        "double_blocks.0.img_attn.qkv.weight_scale",
+        "double_blocks.0.img_mlp.0.input_scale",
+        "double_blocks.0.img_mlp.0.weight_scale",
+        "double_blocks.0.img_mlp.2.input_scale",
+        "double_blocks.0.img_mlp.2.weight_scale",
+        "double_blocks.0.txt_attn.proj.input_scale",
+        "double_blocks.0.txt_attn.proj.weight_scale"
+      ],
+      "scale_keys_total": 304,
+      "largest": [
+        {
+          "key": "single_blocks.9.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.8.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.7.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.6.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.5.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": "fp8",
+      "suffixes_count": 425,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "double_blocks.0.img_attn.norm.key_norm.scale",
+          "double_blocks.0.img_attn.norm.query_norm.scale",
+          "double_blocks.0.img_attn.proj.input_scale",
+          "double_blocks.0.img_attn.proj.weight",
+          "double_blocks.0.img_attn.proj.weight_scale"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_tensorwise": 112,
+          "plain_BF16": 9
+        },
+        "examples": {
+          "fp8_tensorwise": {
+            "key": "double_blocks.0.img_attn.proj",
+            "weight": [
+              "F8_E4M3",
+              [
+                4096,
+                4096
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "double_stream_modulation_img.lin",
+            "weight": [
+              "BF16",
+              [
+                24576,
+                4096
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "flux-2-klein-9b-fp8_bf16_v2.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 16.91,
+      "tensors": 233,
+      "dtypes": {
+        "BF16": 233
+      },
+      "gb_by_dtype": {
+        "BF16": 16.91
+      },
+      "prefixes": {
+        "transformer_blocks": 128,
+        "single_transformer_blocks": 96,
+        "time_guidance_embed": 2,
+        "context_embedder": 1,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "norm_out": 1,
+        "proj_out": 1
+      },
+      "scale_keys_sample": [],
+      "scale_keys_total": 0,
+      "largest": [
+        {
+          "key": "single_transformer_blocks.9.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.8.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.7.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.6.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.5.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": null,
+      "suffixes_count": 233,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "context_embedder.weight",
+          "double_stream_modulation_img.linear.weight",
+          "double_stream_modulation_txt.linear.weight",
+          "norm_out.linear.weight",
+          "proj_out.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 233
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "context_embedder",
+            "weight": [
+              "BF16",
+              [
+                4096,
+                12288
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "flux-2-klein-9b.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 16.91,
+      "tensors": 201,
+      "dtypes": {
+        "BF16": 201
+      },
+      "gb_by_dtype": {
+        "BF16": 16.91
+      },
+      "prefixes": {
+        "double_blocks": 96,
+        "single_blocks": 96,
+        "final_layer": 2,
+        "time_in": 2,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "img_in": 1,
+        "single_stream_modulation": 1
+      },
+      "scale_keys_sample": [
+        "double_blocks.0.img_attn.norm.key_norm.scale",
+        "double_blocks.0.img_attn.norm.query_norm.scale",
+        "double_blocks.0.txt_attn.norm.key_norm.scale",
+        "double_blocks.0.txt_attn.norm.query_norm.scale",
+        "double_blocks.1.img_attn.norm.key_norm.scale",
+        "double_blocks.1.img_attn.norm.query_norm.scale",
+        "double_blocks.1.txt_attn.norm.key_norm.scale",
+        "double_blocks.1.txt_attn.norm.query_norm.scale",
+        "double_blocks.2.img_attn.norm.key_norm.scale",
+        "double_blocks.2.img_attn.norm.query_norm.scale"
+      ],
+      "scale_keys_total": 80,
+      "largest": [
+        {
+          "key": "single_blocks.9.linear1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.8.linear1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.7.linear1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.6.linear1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.5.linear1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": null,
+      "suffixes_count": 201,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "double_blocks.0.img_attn.norm.key_norm.scale",
+          "double_blocks.0.img_attn.norm.query_norm.scale",
+          "double_blocks.0.img_attn.proj.weight",
+          "double_blocks.0.img_attn.qkv.weight",
+          "double_blocks.0.img_mlp.0.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 121
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "double_blocks.0.img_attn.proj",
+            "weight": [
+              "BF16",
+              [
+                4096,
+                4096
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "flux-2-klein-base-9b-fp8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 8.91,
+      "tensors": 417,
+      "dtypes": {
+        "F32": 216,
+        "BF16": 93,
+        "F8_E4M3": 108
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 0.91,
+        "F8_E4M3": 8.0
+      },
+      "prefixes": {
+        "double_blocks": 216,
+        "single_blocks": 192,
+        "final_layer": 2,
+        "time_in": 2,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "img_in": 1,
+        "single_stream_modulation": 1
+      },
+      "scale_keys_sample": [
+        "double_blocks.0.img_mlp.0.input_scale",
+        "double_blocks.0.img_mlp.0.weight_scale",
+        "double_blocks.0.img_mlp.2.input_scale",
+        "double_blocks.0.img_mlp.2.weight_scale",
+        "double_blocks.0.txt_mlp.0.input_scale",
+        "double_blocks.0.txt_mlp.0.weight_scale",
+        "double_blocks.0.txt_mlp.2.input_scale",
+        "double_blocks.0.txt_mlp.2.weight_scale",
+        "double_blocks.1.img_attn.proj.input_scale",
+        "double_blocks.1.img_attn.proj.weight_scale"
+      ],
+      "scale_keys_total": 296,
+      "largest": [
+        {
+          "key": "single_blocks.9.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.8.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.7.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.6.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_blocks.5.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": "fp8",
+      "suffixes_count": 417,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "double_blocks.0.img_attn.norm.key_norm.scale",
+          "double_blocks.0.img_attn.norm.query_norm.scale",
+          "double_blocks.0.img_attn.proj.weight",
+          "double_blocks.0.img_attn.qkv.weight",
+          "double_blocks.0.img_mlp.0.input_scale"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_tensorwise": 108,
+          "plain_BF16": 13
+        },
+        "examples": {
+          "fp8_tensorwise": {
+            "key": "double_blocks.0.img_mlp.0",
+            "weight": [
+              "F8_E4M3",
+              [
+                24576,
+                4096
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "double_blocks.0.img_attn.proj",
+            "weight": [
+              "BF16",
+              [
+                4096,
+                4096
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "flux-2-klein-base-9b-fp8_bf16.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 16.91,
+      "tensors": 233,
+      "dtypes": {
+        "BF16": 233
+      },
+      "gb_by_dtype": {
+        "BF16": 16.91
+      },
+      "prefixes": {
+        "transformer_blocks": 128,
+        "single_transformer_blocks": 96,
+        "time_guidance_embed": 2,
+        "context_embedder": 1,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "norm_out": 1,
+        "proj_out": 1
+      },
+      "scale_keys_sample": [],
+      "scale_keys_total": 0,
+      "largest": [
+        {
+          "key": "single_transformer_blocks.9.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.8.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.7.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.6.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.5.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": null,
+      "suffixes_count": 233,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "context_embedder.weight",
+          "double_stream_modulation_img.linear.weight",
+          "double_stream_modulation_txt.linear.weight",
+          "norm_out.linear.weight",
+          "proj_out.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 233
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "context_embedder",
+            "weight": [
+              "BF16",
+              [
+                4096,
+                12288
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "flux-2-klein-base-9b-fp8_bf16_v2.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 16.91,
+      "tensors": 233,
+      "dtypes": {
+        "BF16": 233
+      },
+      "gb_by_dtype": {
+        "BF16": 16.91
+      },
+      "prefixes": {
+        "transformer_blocks": 128,
+        "single_transformer_blocks": 96,
+        "time_guidance_embed": 2,
+        "context_embedder": 1,
+        "double_stream_modulation_img": 1,
+        "double_stream_modulation_txt": 1,
+        "norm_out": 1,
+        "proj_out": 1
+      },
+      "scale_keys_sample": [],
+      "scale_keys_total": 0,
+      "largest": [
+        {
+          "key": "single_transformer_blocks.9.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.8.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.7.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.6.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "single_transformer_blocks.5.attn.to_qkv_mlp_proj.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": null,
+      "suffixes_count": 233,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "context_embedder.weight",
+          "double_stream_modulation_img.linear.weight",
+          "double_stream_modulation_txt.linear.weight",
+          "norm_out.linear.weight",
+          "proj_out.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 233
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "context_embedder",
+            "weight": [
+              "BF16",
+              [
+                4096,
+                12288
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "krea2_turbo_fp8_scaled.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 12.24,
+      "tensors": 686,
+      "dtypes": {
+        "F32": 256,
+        "BF16": 174,
+        "F8_E4M3": 256
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 0.6,
+        "F8_E4M3": 11.64
+      },
+      "prefixes": {
+        "blocks": 588,
+        "txtfusion": 81,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2
+      },
+      "scale_keys_sample": [
+        "blocks.0.attn.gate.weight_scale",
+        "blocks.0.attn.wk.weight_scale",
+        "blocks.0.attn.wo.weight_scale",
+        "blocks.0.attn.wq.weight_scale",
+        "blocks.0.attn.wv.weight_scale",
+        "blocks.0.mlp.down.weight_scale",
+        "blocks.0.mlp.gate.weight_scale",
+        "blocks.0.mlp.up.weight_scale",
+        "blocks.1.attn.gate.weight_scale",
+        "blocks.1.attn.wk.weight_scale"
+      ],
+      "scale_keys_total": 386,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 686,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.gate.weight_scale",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale",
+          "blocks.0.attn.wk.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_tensorwise": 256,
+          "plain_BF16": 8
+        },
+        "examples": {
+          "fp8_tensorwise": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "first",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "krea2_turbo_mxfp8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 12.6,
+      "tensors": 686,
+      "dtypes": {
+        "BF16": 174,
+        "F8_E4M3": 256,
+        "U8": 256
+      },
+      "gb_by_dtype": {
+        "BF16": 0.6,
+        "F8_E4M3": 11.64,
+        "U8": 0.36
+      },
+      "prefixes": {
+        "blocks": 588,
+        "txtfusion": 81,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2
+      },
+      "scale_keys_sample": [
+        "blocks.0.attn.qknorm.knorm.scale",
+        "blocks.0.attn.qknorm.qnorm.scale",
+        "blocks.0.postnorm.scale",
+        "blocks.0.prenorm.scale",
+        "blocks.1.attn.qknorm.knorm.scale",
+        "blocks.1.attn.qknorm.qnorm.scale",
+        "blocks.1.postnorm.scale",
+        "blocks.1.prenorm.scale",
+        "blocks.10.attn.qknorm.knorm.scale",
+        "blocks.10.attn.qknorm.qnorm.scale"
+      ],
+      "scale_keys_total": 386,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 686,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.gate.weight_scale",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale",
+          "blocks.0.attn.wk.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 8,
+          "mx_block32": 256
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "first",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          },
+          "mx_block32": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": [
+              "U8",
+              [
+                6144,
+                192
+              ]
+            ],
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "Miraclein_4.5_9b_FP8.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 8.46,
+      "tensors": 201,
+      "dtypes": {
+        "BF16": 80,
+        "F8_E4M3": 121
+      },
+      "gb_by_dtype": {
+        "BF16": 0.0,
+        "F8_E4M3": 8.46
+      },
+      "prefixes": {
+        "model": 201
+      },
+      "scale_keys_sample": [],
+      "scale_keys_total": 0,
+      "largest": [
+        {
+          "key": "model.diffusion_model.single_blocks.9.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "model.diffusion_model.single_blocks.8.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "model.diffusion_model.single_blocks.7.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "model.diffusion_model.single_blocks.6.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        },
+        {
+          "key": "model.diffusion_model.single_blocks.5.linear1.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            36864,
+            4096
+          ]
+        }
+      ],
+      "model_type": "flux2",
+      "quantization": "fp8",
+      "suffixes_count": 201,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "flux2",
+        "top_suffixes": [
+          "double_blocks.0.img_attn.norm.key_norm.weight",
+          "double_blocks.0.img_attn.norm.query_norm.weight",
+          "double_blocks.0.img_attn.proj.weight",
+          "double_blocks.0.img_attn.qkv.weight",
+          "double_blocks.0.img_mlp.0.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 80,
+          "fp8_noscale": 121
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "model.diffusion_model.double_blocks.0.img_attn.norm.key_norm",
+            "weight": [
+              "BF16",
+              [
+                128
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          },
+          "fp8_noscale": {
+            "key": "model.diffusion_model.double_blocks.0.img_attn.proj",
+            "weight": [
+              "F8_E4M3",
+              [
+                4096,
+                4096
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "moss_image_sft_bf16.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 9.47,
+      "tensors": 379,
+      "dtypes": {
+        "F32": 1,
+        "BF16": 378
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 9.47
+      },
+      "prefixes": {
+        "layers": 336,
+        "text_embedder": 30,
+        "time_embedding": 4,
+        "shared_block_modulation": 2,
+        "video_embedder": 2,
+        "video_head_modulation": 2,
+        "rope": 1,
+        "final_linear_video": 1
+      },
+      "scale_keys_sample": [],
+      "scale_keys_total": 0,
+      "largest": [
+        {
+          "key": "shared_block_modulation.weight",
+          "dtype": "BF16",
+          "shape": [
+            18432,
+            3072
+          ]
+        },
+        {
+          "key": "layers.9.proj.ffn_up_gate.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            3072
+          ]
+        },
+        {
+          "key": "layers.8.proj.ffn_up_gate.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            3072
+          ]
+        },
+        {
+          "key": "layers.7.proj.ffn_up_gate.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            3072
+          ]
+        },
+        {
+          "key": "layers.6.proj.ffn_up_gate.weight",
+          "dtype": "BF16",
+          "shape": [
+            16384,
+            3072
+          ]
+        }
+      ],
+      "model_type": "unknown",
+      "quantization": null,
+      "suffixes_count": 379,
+      "evidence": {
+        "status": "unknown",
+        "source": "legacy_keys",
+        "top_suffixes": [
+          "final_linear_video.weight",
+          "final_norm_video.weight",
+          "layers.0.k_norm.weight",
+          "layers.0.norm1.weight",
+          "layers.0.norm2.weight"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "plain_BF16": 362
+        },
+        "examples": {
+          "plain_BF16": {
+            "key": "final_linear_video",
+            "weight": [
+              "BF16",
+              [
+                128,
+                3072
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 0
+      }
+    },
+    {
+      "name": "Muse By Stable Yogi Krea2 V4.0 Extended CIV fp8-scaled C86.safetensors",
+      "path": "checkpoints",
+      "disk_gb": 12.24,
+      "tensors": 942,
+      "dtypes": {
+        "F32": 256,
+        "BF16": 174,
+        "F8_E4M3": 256,
+        "U8": 256
+      },
+      "gb_by_dtype": {
+        "F32": 0.0,
+        "BF16": 0.6,
+        "F8_E4M3": 11.64,
+        "U8": 0.0
+      },
+      "prefixes": {
+        "blocks": 812,
+        "txtfusion": 113,
+        "txtmlp": 5,
+        "last": 4,
+        "tmlp": 4,
+        "first": 2,
+        "tproj": 2
+      },
+      "scale_keys_sample": [
+        "blocks.0.attn.gate.weight_scale",
+        "blocks.0.attn.wk.weight_scale",
+        "blocks.0.attn.wo.weight_scale",
+        "blocks.0.attn.wq.weight_scale",
+        "blocks.0.attn.wv.weight_scale",
+        "blocks.0.mlp.down.weight_scale",
+        "blocks.0.mlp.gate.weight_scale",
+        "blocks.0.mlp.up.weight_scale",
+        "blocks.1.attn.gate.weight_scale",
+        "blocks.1.attn.wk.weight_scale"
+      ],
+      "scale_keys_total": 386,
+      "largest": [
+        {
+          "key": "tproj.1.weight",
+          "dtype": "BF16",
+          "shape": [
+            36864,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.gate.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        },
+        {
+          "key": "blocks.9.mlp.down.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            6144,
+            16384
+          ]
+        },
+        {
+          "key": "blocks.8.mlp.up.weight",
+          "dtype": "F8_E4M3",
+          "shape": [
+            16384,
+            6144
+          ]
+        }
+      ],
+      "model_type": "krea2",
+      "quantization": "fp8",
+      "suffixes_count": 942,
+      "evidence": {
+        "status": "matched",
+        "source": "rules",
+        "rule": "krea2",
+        "top_suffixes": [
+          "blocks.0.attn.gate.comfy_quant",
+          "blocks.0.attn.gate.weight",
+          "blocks.0.attn.gate.weight_scale",
+          "blocks.0.attn.qknorm.knorm.scale",
+          "blocks.0.attn.qknorm.qnorm.scale"
+        ]
+      },
+      "quant_passport": {
+        "recipes": {
+          "fp8_tensorwise": 256,
+          "plain_BF16": 8
+        },
+        "examples": {
+          "fp8_tensorwise": {
+            "key": "blocks.0.attn.gate",
+            "weight": [
+              "F8_E4M3",
+              [
+                6144,
+                6144
+              ]
+            ],
+            "scale": [
+              "F32",
+              []
+            ],
+            "scale_2": null
+          },
+          "plain_BF16": {
+            "key": "first",
+            "weight": [
+              "BF16",
+              [
+                6144,
+                64
+              ]
+            ],
+            "scale": null,
+            "scale_2": null
+          }
+        },
+        "comfy_quant": 256
+      }
+    }
+  ]
+}

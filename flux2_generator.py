@@ -35,24 +35,21 @@ class Flux2Generator:
         self._lat_meta = {}
         self.last_seeds = []
 
+        from model_variant import infer_variant, resolve_repo
+
         self._models_dir = Path(self.cfg.get("model", {}).get("models_dir", "S:/test/models/checkpoints"))
         self._model_filename = self.cfg.get("model", {}).get("model_filename", "flux-2-klein-base-9b-fp8.safetensors")
         self.model_path = self._models_dir / self._model_filename
-        v = self.cfg.get("model", {}).get("variant", "")
-        if v in ("base", "distilled"):
+        v, src = infer_variant("flux2", self.model_path, self.cfg)
+        if v:
             self._is_base = v == "base"
-            info(f"variant={v} (источник: config)")
+            info(f"variant={v} (источник: {src})")
         else:
             self._is_base = "base" in self._model_filename.lower()
             warning("variant нет в конфиге — legacy по имени. Запиши model.variant.")
-        _name = "FLUX.2-klein-base-9B" if self._is_base else "FLUX.2-klein-9B"
-        self._repo = f"black-forest-labs/{_name}"          # запасной вариант
-        for _cand in (self._models_dir.parent / _name,     # S:\test\models\FLUX.2-...
-                      self._models_dir / _name):
-            if (_cand / "model_index.json").exists() or (_cand / "transformer" / "config.json").exists():
-                self._repo = str(_cand)                    # ← локальная папка, приоритет
-                break
+        self._repo, _ = resolve_repo("flux2", self._is_base, self._models_dir)
 
+        self._max_seq = int(self.cfg.get("generation", {}).get("max_sequence_length", 2048))
         configure(self.cfg.get("performance", {}), str(self._models_dir))
 
     def _init_blackwell(self, gpu_id: int):
@@ -71,16 +68,21 @@ class Flux2Generator:
             info(f"GPU{i}: {allocated:.1f}/{total:.1f} GB allocated, {reserved:.1f} GB reserved")
 
     def _get_embeds(self, pipe, prompt):
-        """TE на GPU1 гоняется ОДИН раз на промпт. Дальше — кэш (живёт между запусками)."""
-        hit = self._embed_cache.get(prompt)
+        key = (prompt, self._max_seq)
+        hit = self._embed_cache.get(key)
         if hit is not None:
             return hit
+        n_tok = len(pipe.tokenizer(prompt)["input_ids"])
+        info(f"TE: {n_tok} токенов, лимит {self._max_seq}")
+        if n_tok + 32 > self._max_seq:
+            warning("промпт длиннее лимита — хвост будет ОБРЕЗАН")
         with torch.inference_mode():
-            emb, aux = pipe.encode_prompt(prompt=prompt, device=torch.device(self._device_0))
-        emb = emb.to(self._device_0, torch.bfloat16)   # aux не трогаем — там ids
+            emb, aux = pipe.encode_prompt(prompt=prompt, device=torch.device(self._device_0),
+                                          max_sequence_length=self._max_seq)
+        emb = emb.to(self._device_0, torch.bfloat16)
         if len(self._embed_cache) >= 16:
             self._embed_cache.clear()
-        self._embed_cache[prompt] = (emb, aux)
+        self._embed_cache[key] = (emb, aux)
         return emb, aux
 
     def _build_pipeline(self):
@@ -233,7 +235,7 @@ class Flux2Generator:
         info(f"Params: {width}x{height} | Steps: {num_steps} | CFG: {guidance_scale} | Images: {num_images}")
         pipe = self.ensure_on_gpu()
 
-        from saves import ImageSaver
+        from saves import ImageSaver, GenerationMetadata
         out_dir = Path(self.app_config.get_output_dir())
         out_dir.mkdir(parents=True, exist_ok=True)
         saver = ImageSaver(output_dir=out_dir, fmt=self.app_config.get_output_format(),
@@ -305,13 +307,13 @@ class Flux2Generator:
 
             # PNG-сжатие уезжает на CPU-пул → GPU0 сразу считает следующую
             for img, s in zip(result.images, seeds):
-                fut = get_save_pool().submit(
-                    saver.save_image, image=img, prompt=prompt,
-                    negative_prompt=negative_prompt or "", model_name=model_name,
-                    num_steps=num_steps, guidance_scale=guidance_scale, seed=s,
-                    width=width, height=height,
-                    sampler_name="FlowMatchEulerDiscrete", is_sdxl=False,
+                meta = GenerationMetadata(
+                    prompt=prompt, negative_prompt=negative_prompt or "",
+                    model_name=model_name, num_steps=num_steps,
+                    guidance_scale=guidance_scale, seed=s, width=width,
+                    height=height, sampler_name="FlowMatchEulerDiscrete",
                 )
+                fut = get_save_pool().submit(saver.save_image, img, meta)
                 save_jobs.append((fut, s))
             success(f"{elapsed:.1f}s ({n} шт) → PNG на CPU-пуле")
             i += n
@@ -323,9 +325,6 @@ class Flux2Generator:
             generated.append(str(path))
             success(f"saved seed={s} -> {path}")
         return generated
-
-    def _load_pipeline(self):  # backward compatibility
-        return self.ensure_on_gpu()
 
     def ensure_on_gpu(self):
         if self._pipe is None:

@@ -21,13 +21,12 @@ logging.getLogger("torch.utils.flop_counter").setLevel(logging.ERROR)
 logging.getLogger("torch._dynamo").setLevel(logging.ERROR)
 logging.getLogger("torch._inductor").setLevel(logging.ERROR)
 
-from model_cache import _LOADER_CACHE
-from config_loader import load_config
+from config_loader import load_config, save_config
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from normalize_configs import set_models_dir, auto_create_configs_for_folder
-from config_defaults import CONFIGS_DIR, preset_for, is_converted, SIZES, resolve, print_params
+from config_defaults import CONFIGS_DIR, is_converted, SIZES, resolve, print_params
 from monitor import SystemMonitor
 from main_utils import (
     detect_cuda_backend, ensure_venv,
@@ -70,7 +69,7 @@ def configs_for_model(model_path: Path, detector_type: str) -> list:
         if "_presets" in c.name or is_converted(c.stem):
             continue
         try:
-            m = json.loads(c.read_text("utf-8")).get("model", {})
+            m = load_config(c).get("model", {})
         except Exception:
             continue
         if m.get("model_filename") == model_path.name:
@@ -215,6 +214,8 @@ def select_item(items: list, label: str, size_unit: str = "GB") -> int:
     """Показывает список и возвращает индекс выбранного элемента.
     items: список кортежей (path, model_type, entry) или Path.
     size_unit: 'GB' для моделей, 'MB' для конфигов."""
+    if not items:
+        raise ValueError(f"{label}: список пуст")
     print(f"\n[>] {label}:")
     for i, item in enumerate(items):
         if isinstance(item, tuple) and len(item) >= 3:
@@ -274,16 +275,6 @@ def ask_repeat(prompt: str) -> str:
     except (EOFError, KeyboardInterrupt):
         warning("stdin закрыт/прервано → возврат в меню")
         return "0"
-
-
-def ask_int(prompt: str, lo: int, hi: int, tries: int = 3) -> int:
-    """Безопасный ввод целого в диапазоне [lo, hi]."""
-    for _ in range(tries):
-        s = ask_line(prompt)
-        if s.isdigit() and lo <= int(s) <= hi:
-            return int(s)
-        warning(f"Нужно число {lo}..{hi}")
-    return lo
 
 
 def ask_choice(prompt: str, allowed: set) -> str:
@@ -392,15 +383,13 @@ def edit_params(params: dict, src: dict, model_type: str = "flux2"):
 
 
 # ====== ОБЩИЙ ЗАПУСК МОДЕЛИ ======
-def run_model_single(model_type: str, detector_type: str, generator_class, default_steps: int, default_cfg: float):
+def run_model_single(model_type: str, detector_type: str, generator_class):
     """Общий паттерн запуска FLUX2 или KREA2.
     
     Args:
         model_type: "FLUX 2" или "KREA2 TURBO" (для отображения)
         detector_type: "flux2" или "krea2" (для model_detector)
         generator_class: Flux2Generator или KreaGenerator
-        default_steps: шаги по умолчанию (20 для FLUX2, 8 для KREA2)
-        default_cfg: guidance_scale по умолчанию (3.5 для FLUX2, 0.0 для KREA2)
     """
     section(f"{model_type} · ШАГ 1/3 — МОДЕЛЬ", "⚡")
 
@@ -427,17 +416,12 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
 
     if not configs:
         info(f"No {model_type} config found. Creating template...")
-        from config_defaults import make_config
+        from config_defaults import build_model_config
         default_cfg_path = configs_dir / f"{model_path.stem}_config.json"
-        default_cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        template = make_config(model_path, detector_type)
-        template.setdefault("model", {}).update({"model_type": detector_type, "variant": ""})
-        template["model"]["variant"] = resolve_variant(model_path, template, detector_type)
-        pr = preset_for(detector_type, model_path.name, explicit=template["model"]["variant"])
-        template["generation"].update({k: pr[k] for k in ("width", "height", "num_steps", "guidance_scale")})
-        template["output"]["output_dir"] = "S:/test/output"
-        with open(default_cfg_path, "w", encoding="utf-8") as f:
-            json.dump(template, f, indent=2, ensure_ascii=False)
+        template = build_model_config(model_path, detector_type)
+        variant = resolve_variant(model_path, template, detector_type)
+        template = build_model_config(model_path, detector_type, variant=variant, output_dir="S:/test/output")
+        save_config(template, default_cfg_path)
         configs = [default_cfg_path]
 
     section("ШАГ 2/3 — КОНФИГ", "📄")
@@ -469,7 +453,7 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
     variant_name = resolve_variant(model_path, raw, detector_type)
     raw["model"]["model_type"] = detector_type
     raw["model"]["variant"] = variant_name
-    Path(config_path).write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
+    save_config(raw, config_path)
     app_config = AppConfig(config_path)
 
     # 3. Цикл генерации — generator из кэша (не unload между итерациями)
@@ -526,27 +510,16 @@ def run_model_single(model_type: str, detector_type: str, generator_class, defau
                 warning("Нет сохранённых зёрен")
         elif c == "w":
             app_config.raw_config["generation"].update(params)
-            Path(config_path).write_text(
-                json.dumps(app_config.raw_config, indent=2, ensure_ascii=False), encoding="utf-8"
-            )
+            save_config(app_config.raw_config, config_path)
             success("Записано в конфиг (кавычки экранированы автоматически)")
         print_params(params, src)
 
 
 # ====== СИСТЕМА ======
 def clear_model_cache():
-    from model_cache import _LOADER_CACHE
-    count = len(_LOADER_CACHE)
-    for key, loader in list(_LOADER_CACHE.items()):
-        try:
-            loader.unload()
-        except Exception as e:
-            print(f"  [!] Error unloading {key}: {e}")
-    _LOADER_CACHE.clear()
-
     # Очищаем кэш генераторов (process-level)
     model_cache.evict_all()
-    print(f"[OK] Cache cleared. {count} model(s) freed.")
+    print("[OK] Cache cleared.")
     print_system_status()
 
 
@@ -652,9 +625,9 @@ def main():
             break
 
         if choice == "1":
-            run_model_single("FLUX 2", "flux2", Flux2Generator, 20, 3.5)
+            run_model_single("FLUX 2", "flux2", Flux2Generator)
         elif choice == "2":
-            run_model_single("KREA2 TURBO", "krea2", KreaGenerator, 8, 0.0)
+            run_model_single("KREA2 TURBO", "krea2", KreaGenerator)
         elif choice == "3":
             from model_test import run_model_test
             run_model_test(SESSION_MODEL_DIR)

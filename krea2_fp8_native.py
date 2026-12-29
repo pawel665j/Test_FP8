@@ -145,7 +145,8 @@ def load_krea2_native(model_path, cfg, dev0="cuda:0", dev1="cuda:1",
     with torch.device("meta"):
         net = Krea2Transformer2DModel.from_config(cfg)
     exp = dict(net.state_dict())
-    cut = len(net.transformer_blocks) - max(0, int(blocks_on_gpu1))
+    blocks_on_gpu1 = max(0, min(int(blocks_on_gpu1), len(net.transformer_blocks)))
+    cut = len(net.transformer_blocks) - blocks_on_gpu1
     def dev_of(k):
         m = re.match(r"transformer_blocks\.(\d+)\.", k)
         return dev1 if (m and int(m.group(1)) >= cut) else dev0

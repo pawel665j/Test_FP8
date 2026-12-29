@@ -238,7 +238,7 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
 | `krea2` | 8 | 0.0 | 832 × 1216 |
 | `other` | 28 | 5.5 | 832 × 1152 |
 
-Выбор пресета — `variant(model_type, explicit)` (`config_defaults.py:44`): явный вариант из конфига/metadata (`base`, `distilled`, `turbo`) → `PRESET_KEY`; иначе legacy по имени файла (`base` → `flux2_base`, `raw`/`base` → `krea2_raw`, которого нет в `PRESETS` → будет `KeyError`); иначе `flux2_distilled` / `krea2` / `other`.
+Выбор пресета — `variant(model_type, explicit)` (`config_defaults.py:44`): явный вариант из конфига/metadata (`base`, `distilled`, `turbo`) → `PRESET_KEY`; иначе legacy по имени файла (`base` → `flux2_base`; для `krea2` всегда `krea2` — отдельного RAW/Base-пресета в `PRESETS` нет); иначе `flux2_distilled` / `krea2` / `other`.
 
 ---
 
@@ -280,6 +280,8 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
 
 - Дозаполняет пустое (в т.ч. `max_sequence_length = 2048`) и правит опасные значения; валидные значения пользователя не трогает.
 - Для `krea2` `apply_defaults()` дописывает `model.w8a8 = false`, если ключ отсутствует (явно заданные `true`/`false` не трогает) — поэтому существующие Krea2-конфиги получат этот ключ при следующем авто-нормализующем старте.
+- `build_model_config()` (`config_defaults.py`) — общий помощник создания конфига модели: шаблон + `model.model_type` + `variant` + `output_dir`; используется в `run_model_single()` и `normalize_configs.auto_create_configs_for_folder()`.
+- Все чтения/записи JSON-конфигов идут через `config_loader.load_config()` / `save_config()` — ручные `json.dump` в `normalize_configs.py` и `main_menu.py` убраны, строгая проверка дублей ключей теперь действует и там.
 - `make_config()` (`config_defaults.py:103`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`; для `krea2` в `model` сразу включается `w8a8: false`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
 
 ---

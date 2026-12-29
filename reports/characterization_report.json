@@ -1,0 +1,76 @@
+{
+  "timestamp": "2026-12-29T22:51:32",
+  "python": "3.12.9",
+  "total": 11,
+  "passed": 11,
+  "failed": 0,
+  "duration_s": 3.3,
+  "tests": [
+    {
+      "name": "test_config_loader_io_and_duplicates",
+      "status": "passed",
+      "ms": 13.3,
+      "error": null
+    },
+    {
+      "name": "test_config_defaults_variants_and_presets",
+      "status": "passed",
+      "ms": 16.5,
+      "error": null
+    },
+    {
+      "name": "test_config_defaults_resolve_priority",
+      "status": "passed",
+      "ms": 0.0,
+      "error": null
+    },
+    {
+      "name": "test_make_config_and_apply_defaults",
+      "status": "passed",
+      "ms": 0.1,
+      "error": null
+    },
+    {
+      "name": "test_normalize_configs_creates_and_normalizes",
+      "status": "passed",
+      "ms": 3038.1,
+      "error": null
+    },
+    {
+      "name": "test_model_variant_infer_and_repo",
+      "status": "passed",
+      "ms": 4.4,
+      "error": null
+    },
+    {
+      "name": "test_model_cache_get_hit_evict",
+      "status": "passed",
+      "ms": 135.4,
+      "error": null
+    },
+    {
+      "name": "test_image_saver_and_png_info_roundtrip",
+      "status": "passed",
+      "ms": 79.3,
+      "error": null
+    },
+    {
+      "name": "test_session_store_roundtrip",
+      "status": "passed",
+      "ms": 5.8,
+      "error": null
+    },
+    {
+      "name": "test_model_probe_rules_krea2_flux2",
+      "status": "passed",
+      "ms": 0.1,
+      "error": null
+    },
+    {
+      "name": "test_model_test_pure_helpers",
+      "status": "passed",
+      "ms": 2.0,
+      "error": null
+    }
+  ]
+}

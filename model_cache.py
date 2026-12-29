@@ -9,16 +9,13 @@ TE (Qwen3 NF4) is NEVER parked — it lives on GPU1 permanently.
 from __future__ import annotations
 
 import gc
-import threading
+import logging
 import torch
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
 _CACHE: dict = {}
 _ORDER: list = []
-
-# ── Loader cache (SD/SDXL ModelLoader) — вынесен из run.py ──
-_LOADER_CACHE: dict = {}
-_LOADER_LOCK = threading.Lock()
 
 
 def key_for(model_path, repo: str) -> str:
@@ -38,7 +35,8 @@ def get(generator_class, app_config, model_path, repo):
     if k in _CACHE:
         gen = _CACHE[k]
         gen.ensure_on_gpu()          # from RAM if parked
-        _ORDER.remove(k)
+        if k in _ORDER:
+            _ORDER.remove(k)
         _ORDER.append(k)
         return gen
 
@@ -55,11 +53,12 @@ def get(generator_class, app_config, model_path, repo):
 def evict_all():
     """Unload all cached generators and free VRAM/RAM."""
     for k in list(_ORDER):
-        try:
-            _CACHE[k].unload()
-        except Exception:
-            pass
-        _CACHE.pop(k, None)
-        _ORDER.remove(k)
+        gen = _CACHE.pop(k, None)
+        if gen is not None:
+            try:
+                gen.unload()
+            except Exception as e:
+                logger.warning("unload failed for %s: %s", k, e)
+    _ORDER.clear()
     gc.collect()
     torch.cuda.empty_cache()

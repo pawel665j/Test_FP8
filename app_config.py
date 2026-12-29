@@ -149,6 +149,3 @@ class AppConfig:
 
     def save(self) -> None:
         save_config(self._config, self.config_path)
-
-    def get_default_steps(self) -> int:
-        return self.gen.get("num_steps", 40)

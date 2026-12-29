@@ -185,6 +185,8 @@ def probe_one(path: Path):
 | `config_loader.py` | Загрузка и валидация JSON конфигов |
 
 > Файла `run.py` / `model_loader.py` в проекте нет — генераторы разнесены по `flux2_generator.py` и `krea_generator.py`.
+>
+> Поиск локальной папки репо (`model_index.json` / `transformer/config.json`), выбор HF-id и вариант (config → metadata) сведены в `model_variant.py`: `resolve_repo()`, `find_local_repo()`, `infer_variant()`, `is_distilled_flag()`. Генераторы и `model_test._repo_for()` используют их вместо своей копии логики.
 
 ---
 

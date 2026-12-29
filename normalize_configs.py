@@ -10,7 +10,7 @@ sys.stdout.reconfigure(encoding="utf-8")
 from collections import OrderedDict
 from typing import Any
 
-from config_loader import CONFIGS_DIR
+from config_loader import CONFIGS_DIR, load_config, save_config
 
 BASE_CONFIGS_DIR = CONFIGS_DIR / "base"
 
@@ -47,14 +47,39 @@ def _type_from_config(cfg: dict) -> str:
     return _detect_model_type(p) if p.is_file() else "other"
 
 
+def _create_config(model_path: Path, model_type: str, config_path: Path) -> None:
+    from config_defaults import build_model_config
+    save_config(build_model_config(model_path, model_type), config_path)
+
+
+def _normalize_existing_config(model_path: Path, model_type: str, config_path: Path) -> list:
+    from config_defaults import apply_defaults
+    from model_variant import infer_variant
+
+    cfg = load_config(config_path)
+    changes = []
+    stored = cfg.setdefault("model", {}).get("model_type", "")
+    if stored != model_type:
+        cfg["model"]["model_type"] = model_type
+        changes.append(f"model_type: {stored or '∅'} → {model_type}")
+    v, vsrc = infer_variant(model_type, model_path, cfg)
+    if v and cfg["model"].get("variant") != v:
+        cfg["model"]["variant"] = v
+        changes.append(f"variant ← {v} ({vsrc})")
+    changes += apply_defaults(cfg, model_type, model_path.name,
+                              explicit=cfg["model"].get("variant") or None)
+    if changes:
+        save_config(cfg, config_path)
+    return changes
+
+
 def auto_create_configs_for_folder(folder: str) -> list[Path]:
     """Авто-создание/нормализация конфигов для всех моделей в папке.
-    
+
     Использует config_defaults для корректных preset-значений.
     Возвращает список созданных/обновлённых конфигов.
     """
-    from config_defaults import make_config, apply_defaults, is_converted
-    from model_variant import infer_variant
+    from config_defaults import is_converted
 
     folder_path = Path(folder)
     if not folder_path.is_dir():
@@ -73,35 +98,16 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
 
         try:
             if not config_path.exists():
-                cfg = make_config(model_path, model_type)
-                cfg.setdefault("model", {})["model_type"] = model_type
-                with open(config_path, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2, ensure_ascii=False)
+                _create_config(model_path, model_type, config_path)
                 print(f"[+] Created: {config_path}")
                 created_configs.append(config_path)
             else:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-
-                changes = []
-                stored = cfg.setdefault("model", {}).get("model_type", "")
-                if stored != model_type:
-                    cfg["model"]["model_type"] = model_type
-                    changes.append(f"model_type: {stored or '∅'} → {model_type}")
-                v, vsrc = infer_variant(model_type, model_path, cfg)
-                if v and cfg["model"].get("variant") != v:
-                    cfg["model"]["variant"] = v
-                    changes.append(f"variant ← {v} ({vsrc})")
-                changes += apply_defaults(cfg, model_type, model_path.name,
-                                          explicit=cfg["model"].get("variant") or None)
+                changes = _normalize_existing_config(model_path, model_type, config_path)
                 if changes:
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        json.dump(cfg, f, indent=2, ensure_ascii=False)
                     print(f"[~] Normalized {model_path.name}: {'; '.join(changes)}")
                     created_configs.append(config_path)
                 else:
                     print(f"[✓] Already OK: {model_path.name}")
-
         except Exception as e:
             print(f"[!] Error processing {model_path.name}: {type(e).__name__}: {e}")
 
@@ -120,8 +126,7 @@ def fix_scheduler() -> list[Path]:
         if "_presets" in cfg_path.name or is_converted(cfg_path.stem):
             continue
         try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
+            cfg = load_config(cfg_path)
 
             sched = cfg.get("scheduler", {})
             old_type = sched.get("type", "")
@@ -134,8 +139,7 @@ def fix_scheduler() -> list[Path]:
                 cfg["scheduler"]["use_dynamic_shifting"] = True
                 cfg["scheduler"].pop("solver_order", None)
                 cfg["scheduler"].pop("clip_skip", None)
-                with open(cfg_path, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2, ensure_ascii=False)
+                save_config(cfg, cfg_path)
                 print(f"[~] {cfg_path.name}: DPMSolverMultistepScheduler → FlowMatchEulerDiscreteScheduler")
                 updated.append(cfg_path)
             else:
@@ -160,16 +164,14 @@ def fix_output_dirs() -> list[Path]:
         if "_presets" in cfg_path.name or is_converted(cfg_path.stem):
             continue
         try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
+            cfg = load_config(cfg_path)
 
             old_out = cfg.get("output", {}).get("output_dir", "")
             new_out = str(Path(old_out).parent) if old_out.startswith("S:/test/output/") else old_out
 
             if old_out and old_out != new_out:
                 cfg.setdefault("output", {})["output_dir"] = new_out
-                with open(cfg_path, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2, ensure_ascii=False)
+                save_config(cfg, cfg_path)
                 print(f"[~] {cfg_path.name}: output_dir '{old_out}' → '{new_out}'")
                 updated.append(cfg_path)
             else:

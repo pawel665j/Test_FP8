@@ -25,6 +25,7 @@ from colors import (
     separator, file_saved, cprint, banner, Colors,
 )
 from model_detector import probe_file, probe_gpu, detect_model_format, read_header, detect_model_type
+from model_variant import REPOS, find_local_repo
 
 
 # ── Локальная проверка репо (приоритетнее hub-кэша) ─────────────────────────
@@ -36,11 +37,7 @@ _LOCAL_NEED_WEIGHTS = ("vae", "text_encoder")   # transformer берётся и�
 
 def _local_repo(models_dir: Path, repo_id: str):
     """Тот же порядок поиска, что в генераторе."""
-    name = repo_id.split("/")[-1]
-    for cand in (models_dir.parent / name, models_dir / name):
-        if (cand / "model_index.json").exists() or (cand / "transformer" / "config.json").exists():
-            return cand
-    return None
+    return find_local_repo((models_dir.parent, models_dir), repo_id.split("/")[-1])
 
 
 def _repo_missing(root: Path) -> list:
@@ -135,10 +132,12 @@ LOADER_MAP = {
 def _repo_for(path, mt):
     """Выбор HF-репо по имени файла. Возвращает список для проверки обоих."""
     if mt == "flux2":
+        base = REPOS[("flux2", "base")]
+        distilled = REPOS[("flux2", "distilled")]
         name = Path(path).name.lower()
         if "base" in name:
-            return ["black-forest-labs/FLUX.2-klein-base-9B", "black-forest-labs/FLUX.2-klein-9B"]
-        return ["black-forest-labs/FLUX.2-klein-9B", "black-forest-labs/FLUX.2-klein-base-9B"]
+            return [base, distilled]
+        return [distilled, base]
     repos = HF_REPO_MAP.get(mt)
     return [repos] if repos else []
 
@@ -219,24 +218,6 @@ def check_hf_cache(repo_id: str) -> dict:
         f: isinstance(try_to_load_from_cache(repo_id, f), str)
         for f in need
     }
-
-
-def print_hf_cache_status(repo_id: str):
-    """Печать статуса HF-кэша с рекомендациями."""
-    section("HF CACHE CHECK", "🤗")
-    info(f"Repo: {repo_id}")
-
-    cache = check_hf_cache(repo_id)
-    if "error" in cache:
-        warning(f"HF cache check: {cache['error']}")
-        return
-
-    missing = [k for k, ok in cache.items() if not ok]
-    if missing:
-        warning(f"Offline-загрузка упадёт: нет в кэше {missing}")
-        info("Запусти download_klein_components.py (snapshot_download с allow_patterns).")
-    else:
-        success("✅ Компоненты репо в кэше — offline-загрузка готова.")
 
 
 # ── Печать одного отчёта + вердикт ──────────────────────────────────────────

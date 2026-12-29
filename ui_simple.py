@@ -83,28 +83,21 @@ except Exception:
 
 # ── Логика проекта: импортируем, не переписываем ──────────────────────────────
 import torch
-from PIL import Image
 from config_loader import CONFIGS_DIR, load_config
 from app_config import AppConfig
 from flux2_generator import Flux2Generator
 from krea_generator import KreaGenerator
 from main_menu import scan_models_for_menu, load_history
+from png_info import extract_meta as _png_extract_meta, parse_a1111 as _parse_a1111
 
-# Tkinter-окно превью в web-UI не нужно — гасим в памяти (файл saves.py не трогаем)
+# Tkinter-окно превью в web-UI не нужно — гасим через публичный API
 try:
     import saves as _saves
-    _saves._PREVIEW.enabled = False
+    _saves.set_preview_enabled(False)
 except Exception:
     pass
 
-try:
-    import piexif
-    import piexif.helper
-except ImportError:
-    piexif = None
-
-KREA_MAX_MP = float(getattr(KreaGenerator, "MAX_MP", 3.63))   # лимит из krea_generator.py
-from config_defaults import PRESETS
+from config_defaults import PRESETS, MAX_MP
 NEG_VISIBLE = {"flux2": True, "krea2": False}
 ANSI = re.compile(r"\x1b\[[0-9;]*[a-zA-Z]")
 
@@ -151,7 +144,7 @@ def find_cfg(model_name: str, mtype: str):
     return fallback
 
 
-# ── Размеры: кратность 64 + лимит как в krea_generator.py ─────────────────────
+# ── Размеры: кратность 64 + лимит MAX_MP (config_defaults, для всех моделей) ───
 def fit_size(w, h, mtype):
     # Только сетка ×64 и диапазон слайдеров. Лимит Мп НЕ ужимает — проверяется отдельно.
     w = max(512, min(4096, int(round(int(w) / 64)) * 64))
@@ -160,13 +153,13 @@ def fit_size(w, h, mtype):
 
 
 def over_mp(w, h) -> bool:
-    # Бюджет по реальному выделению пайплайна (округление ВВЕРХ до 16), как в krea_generator.
-    return (((int(w) + 15) // 16 * 16) * ((int(h) + 15) // 16 * 16)) / 1e6 > KREA_MAX_MP
+    # Бюджет по реальному выделению пайплайна (округление ВВЕРХ до 16).
+    return (((int(w) + 15) // 16 * 16) * ((int(h) + 15) // 16 * 16)) / 1e6 > MAX_MP
 
 
 def mp_text(w, h, mtype):
     mp = int(w) * int(h) / 1e6
-    return f"{mp:.2f} Мп / лимит {KREA_MAX_MP:.2f}" + ("  ⛔ превышен — уменьши сам" if over_mp(w, h) else "  ✓")
+    return f"{mp:.2f} Мп / лимит {MAX_MP:.2f}" + ("  ⛔ превышен — уменьши сам" if over_mp(w, h) else "  ✓")
 
 
 # ── HTML-карточки ─────────────────────────────────────────────────────────────
@@ -243,26 +236,14 @@ def _drop_gen():
                 g._embed_cache.clear()
             # Штатный unload генератора (обнуляет _pipe и т.д.)
             g.unload()
-        except Exception:
-            pass
+        except Exception as e:
+            print(f"[!] unload error: {e}")
         # Принудительно удаляем сам объект, чтобы снять все скрытые ссылки на VAE
         del g
 
     _GEN["key"] = None
 
-    # 2. Полный сброс кэша загрузчиков (там может застревать VAE/TE от прошлых загрузок)
-    try:
-        from model_cache import _LOADER_CACHE
-        for loader in list(_LOADER_CACHE.values()):
-            try:
-                loader.unload()
-            except Exception:
-                pass
-        _LOADER_CACHE.clear()
-    except Exception:
-        pass
-
-    # 3. Агрессивная сборка мусора и синхронизация CUDA перед очисткой кэша аллокатора
+    # 2. Агрессивная сборка мусора и синхронизация CUDA перед очисткой кэша аллокатора
     import gc
     import torch
     gc.collect()
@@ -330,7 +311,7 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
     w0, h0 = int(w), int(h)
     w, h = fit_size(w0, h0, mtype)
     if over_mp(w, h):
-        yield _err(f"Превышен лимит {KREA_MAX_MP:.2f} Мп: {w}×{h} = {w * h / 1e6:.2f} Мп. "
+        yield _err(f"Превышен лимит {MAX_MP:.2f} Мп: {w}×{h} = {w * h / 1e6:.2f} Мп. "
                    f"Уменьши размер сам (например 1920×1856 или 4096×832).")
         return
     notes = []
@@ -409,52 +390,12 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
 
 
 # ── PNG info: читаем формат saves.py (чанк "parameters", A1111/Forge) ─────────
-def _extract_meta(path):
-    im = Image.open(path)
-    im.load()
-    if "parameters" in im.info:                       # PNG
-        return str(im.info["parameters"])
-    exif = im.info.get("exif")                        # JPEG/WEBP (piexif UserComment)
-    if exif and piexif is not None:
-        try:
-            d = piexif.load(exif)
-            uc = d.get("Exif", {}).get(piexif.ExifIFD.UserComment)
-            if uc:
-                return piexif.helper.UserComment.load(uc)
-        except Exception:
-            pass
-    c = im.info.get("comment")                        # JPEG fallback без piexif
-    if c:
-        return c.decode("utf-8", "replace") if isinstance(c, bytes) else str(c)
-    txt = {k: v for k, v in im.info.items() if isinstance(v, str) and k != "exif"}
-    return json.dumps(txt, ensure_ascii=False, indent=2) if txt else ""
-
-
-def _parse_a1111(text):
-    m = None
-    for m in re.finditer(r"^Steps: .+$", text, re.M):  # последняя строка параметров
-        pass
-    if m is None:
-        return None
-    head = text[:m.start()].rstrip("\n")
-    nm = None
-    for nm in re.finditer(r"^Negative prompt:\s?", head, re.M):
-        pass
-    if nm is not None:
-        prompt, neg = head[:nm.start()].rstrip("\n"), head[nm.end():]
-    else:
-        prompt, neg = head, ""
-    out = {"prompt": prompt, "negative_prompt": neg}
-    for key, val in re.findall(r"([A-Za-z][A-Za-z ]*?):\s*([^,]+?)(?:,\s|$)", m.group(0)):
-        out[key.strip()] = val.strip()
-    return out
-
-
+# Парсер один — в png_info.py (раньше здесь была его копия).
 def read_png(path):
     if not path:
         return "", None
     try:
-        raw = _extract_meta(path)
+        raw, _ = _png_extract_meta(path)
         if not raw:
             return "Метаданных нет (parameters / EXIF / comment).", None
         return raw, _parse_a1111(raw)

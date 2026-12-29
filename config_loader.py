@@ -4,6 +4,7 @@
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Optional
 
@@ -185,59 +186,14 @@ def validate_config(config: dict[str, Any], pipeline_type: str = "sd") -> None:
 
 
 def save_config(config: dict, config_path: str | Path) -> None:
-    """Записать конфиг в JSON."""
+    """Записать конфиг в JSON атомарно (temp + os.replace)."""
     config_path = Path(config_path)
     config_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(config_path, "w", encoding="utf-8") as f:
-        json.dump(config, f, ensure_ascii=False, indent=2)
-
-
-def find_config_for_model(model_filename: str, models_dir: str = "") -> tuple[Path, dict]:
-    """
-    Ищет подходящий конфиг для модели по имени файла.
-    
-    Логика:
-    1. Ищем конфиг с именем <model_name>_config.json в configs/
-    2. Если нет — ищем любой конфиг где model_filename совпадает
-    3. Если нет — возвращаем дефолтный SDXLgen.json или SDgen.json
-    
-    Returns:
-        (path_to_config, config_dict)
-    """
-    CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
-    
-    model_name = Path(model_filename).stem
-    
-    # 1. Точное совпадение: <model_name>_config.json
-    exact = CONFIGS_DIR / f"{model_name}_config.json"
-    if exact.exists():
-        cfg = load_config(exact)
-        return exact, cfg
-    
-    # 2. Ищем среди всех конфигов в configs/
-    for cfg_file in CONFIGS_DIR.glob("*.json"):
-        # Пропускаем пресеты
-        if "_presets" in cfg_file.name:
-            continue
-        try:
-            cfg = load_config(cfg_file)
-            if cfg.get("model", {}).get("model_filename") == model_filename:
-                return cfg_file, cfg
-        except:
-            continue
-    
-    # 3. Дефолтный конфиг по типу модели
-    if "xl" in model_filename.lower() or "sdxl" in model_filename.lower():
-        default = CONFIGS_DIR / "SDXLgen.json"
-    else:
-        default = CONFIGS_DIR / "SDgen.json"
-    
-    if default.exists():
-        cfg = load_config(default)
-        # Обновляем путь к модели в дефолтном конфиге
-        if models_dir:
-            cfg["model"]["models_dir"] = models_dir
-            cfg["model"]["model_filename"] = model_filename
-        return default, cfg
-    
-    raise FileNotFoundError(f"No config found for model: {model_filename}")
+    tmp_path = config_path.with_name(config_path.name + ".tmp")
+    try:
+        with open(tmp_path, "w", encoding="utf-8") as f:
+            json.dump(config, f, ensure_ascii=False, indent=2)
+        os.replace(tmp_path, config_path)
+    finally:
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)

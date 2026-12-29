@@ -1,10 +1,63 @@
 """Единый источник дефолтов конфигов. Только словари, без torch/diffusers."""
 from __future__ import annotations
+from dataclasses import dataclass
 import json
 from pathlib import Path
 
 from config_loader import CONFIGS_DIR
 CONVERTED_SUBDIR = "_converted"
+MAX_MP = 3.63   # общий лимит Web-UI по мегапикселям (для всех моделей)
+
+GEN_KEYS = ("prompt", "negative_prompt", "width", "height",
+            "num_steps", "guidance_scale", "seed", "num_images")
+
+
+@dataclass
+class GenerationParams:
+    """Параметры генерации: поля + dict-совместимый доступ для старого кода."""
+    prompt: str = ""
+    negative_prompt: str = ""
+    width: int = 1024
+    height: int = 1024
+    num_steps: int = 28
+    guidance_scale: float = 0.0
+    seed: int | None = None
+    num_images: int = 1
+
+    def keys(self):
+        return GEN_KEYS
+
+    def __iter__(self):
+        return iter(GEN_KEYS)
+
+    def __len__(self):
+        return len(GEN_KEYS)
+
+    def __contains__(self, key):
+        return key in GEN_KEYS
+
+    def __getitem__(self, key):
+        if key not in GEN_KEYS:
+            raise KeyError(key)
+        return getattr(self, key)
+
+    def __setitem__(self, key, value):
+        if key not in GEN_KEYS:
+            raise KeyError(key)
+        setattr(self, key, value)
+
+    def get(self, key, default=None):
+        return getattr(self, key, default) if key in GEN_KEYS else default
+
+    def items(self):
+        return [(k, getattr(self, k)) for k in GEN_KEYS]
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in GEN_KEYS}
+
+    @classmethod
+    def from_dict(cls, data: dict):
+        return cls(**{k: data[k] for k in GEN_KEYS if k in data})
 
 DEFAULT_PROMPTS = {
     "flux2": ("A head-and-shoulders portrait of a young woman, soft window light "
@@ -52,7 +105,7 @@ def variant(model_type: str, model_name: str = "", explicit: str | None = None) 
     if model_type == "flux2":
         return "flux2_base" if "base" in model_name.lower() else "flux2_distilled"
     if model_type == "krea2":
-        return "krea2_raw" if ("raw" in model_name.lower() or "base" in model_name.lower()) else "krea2"
+        return "krea2"
     return model_type if model_type in PRESETS else "other"
 
 
@@ -64,12 +117,11 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict, expl
     """Резолв параметров: session > config > preset.
 
     Returns:
-        (params: dict, source: dict) — значения и источник каждого ключа.
+        (params: GenerationParams, source: dict) — значения и источник каждого ключа.
     """
     pr = preset_for(model_type, model_name, explicit)
     params, source = {}, {}
-    for k in ("prompt", "negative_prompt", "width", "height",
-              "num_steps", "guidance_scale", "seed", "num_images"):
+    for k in GEN_KEYS:
         if k in session:
             params[k], source[k] = session[k], "session"
         elif k in ("prompt", "negative_prompt"):
@@ -84,7 +136,7 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict, expl
         else:
             params[k] = pr.get(k, 1 if k == "num_images" else None)
             source[k] = "preset"
-    return params, source
+    return GenerationParams.from_dict(params), source
 
 
 def print_params(p: dict, src: dict):
@@ -142,12 +194,20 @@ def make_config(model_path, model_type: str, explicit: str | None = None) -> dic
     }
 
 
-def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: str | None = None) -> list:
-    """Дозаполняет пустое, правит опасное. Валидные значения пользователя не трогает.
-    Возвращает список изменений для лога."""
-    ch, pr = [], preset_for(model_type, model_name, explicit)
-    v = variant(model_type, model_name, explicit)
-    gen = cfg.setdefault("generation", {})
+def build_model_config(model_path, model_type: str, *, variant: str | None = None,
+                       output_dir: str | None = None) -> dict:
+    """Создать конфиг модели из шаблона (без записи на диск)."""
+    cfg = make_config(model_path, model_type, explicit=variant or None)
+    cfg.setdefault("model", {})["model_type"] = model_type
+    if variant is not None:
+        cfg["model"]["variant"] = variant
+    if output_dir is not None:
+        cfg["output"]["output_dir"] = output_dir
+    return cfg
+
+
+def _fill_generation_defaults(gen: dict, model_type: str, pr: dict) -> list:
+    ch = []
     if not gen.get("prompt"):
         gen["prompt"] = DEFAULT_PROMPTS.get(model_type, "")
         ch.append("prompt ← default")
@@ -158,7 +218,11 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: s
     gen.setdefault("negative_prompt", "")
     gen.setdefault("seed", None)
     gen.setdefault("max_sequence_length", 2048)
+    return ch
 
+
+def _sanitize_generation(gen: dict, v: str, pr: dict) -> list:
+    ch = []
     g, s = gen.get("guidance_scale", 1.0), gen.get("num_steps", pr["num_steps"])
     if v == "flux2_distilled":
         if g > 1.0:
@@ -178,7 +242,11 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: s
         if s > 12:
             gen["num_steps"] = 8
             ch.append(f"steps {s} → 8 (turbo: 8 достаточно)")
+    return ch
 
+
+def _normalize_model_settings(cfg: dict, model_type: str) -> list:
+    ch = []
     m = cfg.setdefault("model", {})
     if model_type in ("flux2", "krea2") and m.get("torch_dtype") != "bfloat16":
         ch.append(f"torch_dtype {m.get('torch_dtype')} → bfloat16")
@@ -190,4 +258,16 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: s
     if perf.get("enable_model_cpu_offload"):
         perf["enable_model_cpu_offload"] = False
         ch.append("model_cpu_offload → False (2 GPU вручную)")
+    return ch
+
+
+def apply_defaults(cfg: dict, model_type: str, model_name: str = "", explicit: str | None = None) -> list:
+    """Дозаполняет пустое, правит опасное. Валидные значения пользователя не трогает.
+    Возвращает список изменений для лога."""
+    pr = preset_for(model_type, model_name, explicit)
+    v = variant(model_type, model_name, explicit)
+    gen = cfg.setdefault("generation", {})
+    ch = _fill_generation_defaults(gen, model_type, pr)
+    ch += _sanitize_generation(gen, v, pr)
+    ch += _normalize_model_settings(cfg, model_type)
     return ch
