@@ -21,6 +21,9 @@ models/
 .DS_Store
 Thumbs.db
 
+# AI agent files
+AGENTS.md
+
 # Logs
 *.log
 
@@ -35,7 +38,7 @@ Thumbs.db
 samples/
 
 # Config files
-configs/
+configs_old/
 
 # Config files (contents only, keep the folder)
 configs/*.json
