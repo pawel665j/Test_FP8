@@ -238,6 +238,8 @@ def _decode_safe(self, vae, orig, z, *a, **kw):
 | `Qwen3ForCausalLM` (TE, NF4) | 1 | `device_map={"": 1}` |
 | Кэш эмбеддингов | 0 | тензоры на `cuda:0` |
 
+> VAE и TE вынесены на GPU 1 для экономии VRAM GPU 0 под трансформер: на одной карте с VAE память не умещалась (OOM). Декод VAE при нехватке памяти откатывается с GPU 1 на GPU 0, затем на CPU (`_decode_safe`).
+
 ---
 
 ## 4. Кэш эмбеддингов: `Flux2Generator._get_embeds()`
