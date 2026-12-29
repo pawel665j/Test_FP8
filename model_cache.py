@@ -1,10 +1,11 @@
 """Process-level generator cache with three residency levels.
 
 Level 1 — VRAM-resident: transformer fp8 on GPU0 + TE on GPU1 (0 s repeat)
-Level 2 — RAM-parked: transformer fp8 in RAM (~8.9 GB), TE stays on GPU1 (~1-2 s reload)
-Level 3 — disk: _bf16_v2.safetensors (~40-60 s cold start)
+Level 2 — RAM-parked (Krea2): transformer+VAE in RAM, TE stays on GPU1
+Level 3 — disk: cold reload
 
-TE (Qwen3 NF4) is NEVER parked — it lives on GPU1 permanently.
+Krea2 LRU-вытеснение паркует слот через park_to_ram(); генераторы без park
+(Flux2Generator) выгружаются через unload().
 """
 from __future__ import annotations
 
@@ -24,24 +25,59 @@ def key_for(model_path, repo: str) -> str:
     return f"{p.resolve()}|{repo}|{p.stat().st_mtime_ns}"
 
 
+def _park_or_drop(k: str, gen) -> bool:
+    """Park Krea2 в RAM; для генераторов без park — unload и удалить из кэша."""
+    park = getattr(gen, "park_to_ram", None)
+    if callable(park):
+        try:
+            park()
+            return True
+        except Exception as e:
+            logger.warning("park failed for %s: %s", k, e)
+    _CACHE.pop(k, None)
+    try:
+        gen.unload()
+    except Exception as e:
+        logger.warning("unload failed for %s: %s", k, e)
+    return False
+
+
+def _park_others(keep_key: str):
+    """Освободить VRAM: припарковать/выгрузить все слоты кроме keep_key."""
+    for other_k in list(_ORDER):
+        if other_k == keep_key:
+            continue
+        gen = _CACHE.get(other_k)
+        if gen is None:
+            _ORDER.remove(other_k)
+            continue
+        if getattr(gen, "_parked", False):
+            continue
+        if not _park_or_drop(other_k, gen):
+            if other_k in _ORDER:
+                _ORDER.remove(other_k)
+    gc.collect()
+    torch.cuda.empty_cache()
+
+
 def get(generator_class, app_config, model_path, repo):
     """Get or create a generator from the process-level cache.
 
-    If the generator was evicted to RAM, reloads transformer+VAE to GPU0.
-    If VRAM is full, evicts the LRU entry before creating a new one.
+    Krea2 LRU-слоты паркуются в RAM вместо unload; Flux2 без park выгружается.
     """
     k = key_for(model_path, repo)
 
     if k in _CACHE:
         gen = _CACHE[k]
+        _park_others(k)
         gen.ensure_on_gpu()          # from RAM if parked
         if k in _ORDER:
             _ORDER.remove(k)
         _ORDER.append(k)
         return gen
 
-    # VRAM full — evict LRU
-    evict_all()
+    # VRAM освобождаем: Krea2 → RAM (Level 2), остальные → unload
+    _park_others(None)
 
     gen = generator_class(app_config)
     gen.ensure_on_gpu()
@@ -60,5 +96,6 @@ def evict_all():
             except Exception as e:
                 logger.warning("unload failed for %s: %s", k, e)
     _ORDER.clear()
+    _CACHE.clear()
     gc.collect()
     torch.cuda.empty_cache()
