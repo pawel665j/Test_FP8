@@ -12,7 +12,7 @@ main_menu.py::main()
   │   │
   │   ├─ Для каждой модели в папке:
   │   │   ├─ detect_model_type(model_path) → flux2/krea2/other
-  │   │   ├─ infer_variant(model_type, model_path, cfg) → base/distilled/turbo/raw
+  │   │   ├─ infer_variant(model_type, model_path, cfg) → base/distilled/turbo
   │   │   ├─ Если конфиг не существует:
   │   │   │   ├─ make_config(model_path, model_type) → шаблон
   │   │   │   └─ json.dump(cfg) → configs/{model_stem}_config.json
@@ -26,7 +26,9 @@ main_menu.py::main()
       │
       ├─ configs_for_model(model_path, detector_type) → связанные + семейные
       ├─ load_config(config_path) → raw_config
-      ├─ AppConfig(config_path) → validate + defaults
+      ├─ правка model.models_dir / model.model_filename / model_type / model.variant
+      ├─ запись конфига
+      ├─ AppConfig(config_path) → загрузка, нормализация
       └─ resolve(detector_type, model_path.name, cfg_gen, session, explicit=variant)
           └─ session > config > preset
 ```
@@ -35,7 +37,7 @@ main_menu.py::main()
 
 ## 1. Вход: `main_menu.py::main()`
 
-**Путь:** `main_menu.py:595`
+**Путь:** `main_menu.py:597`
 
 ```python
 def main():
@@ -43,28 +45,26 @@ def main():
     get_session_path()
     set_models_dir(str(SESSION_MODEL_DIR))
     auto_create_configs_for_folder(str(SESSION_MODEL_DIR))
-    # ...
 ```
 
-**set_models_dir():**
+**`set_models_dir()` — `normalize_configs.py:23`:**
 ```python
 def set_models_dir(path: str) -> None:
-    """Set the global models directory path."""
     global _models_dir
     _models_dir = path
     os.environ["SD_MODELS_DIR"] = path
 ```
 
-**auto_create_configs_for_folder():**
+**`auto_create_configs_for_folder()` — `normalize_configs.py:50`:**
 ```python
 def auto_create_configs_for_folder(folder: str) -> list[Path]:
-    """Авто-создание/нормализация конфигов для всех моделей в папке."""
     from config_defaults import make_config, apply_defaults, is_converted
     from model_variant import infer_variant
 
     folder_path = Path(folder)
     if not folder_path.is_dir():
         return []
+    CONFIGS_DIR.mkdir(parents=True, exist_ok=True)
 
     created_configs: list[Path] = []
     models = list(folder_path.glob("*.safetensors")) + list(folder_path.glob("*.ckpt"))
@@ -74,132 +74,138 @@ def auto_create_configs_for_folder(folder: str) -> list[Path]:
             continue
 
         config_path = CONFIGS_DIR / f"{model_path.stem}_config.json"
-        model_type = _detect_model_type(model_path)
+        model_type = _detect_model_type(model_path)      # flux2 / krea2 / other
 
-        try:
-            if not config_path.exists():
-                cfg = make_config(model_path, model_type)
-                cfg.setdefault("model", {})["model_type"] = model_type
-                with open(config_path, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2, ensure_ascii=False)
-                print(f"[+] Created: {config_path}")
-                created_configs.append(config_path)
-            else:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    cfg = json.load(f)
-
-                changes = []
-                stored = cfg.setdefault("model", {}).get("model_type", "")
-                if stored != model_type:
-                    cfg["model"]["model_type"] = model_type
-                    changes.append(f"model_type: {stored or '∅'} → {model_type}")
-                v, vsrc = infer_variant(model_type, model_path, cfg)
-                if v and cfg["model"].get("variant") != v:
-                    cfg["model"]["variant"] = v
-                    changes.append(f"variant ← {v} ({vsrc})")
-                changes += apply_defaults(cfg, model_type, model_path.name,
-                                          explicit=cfg["model"].get("variant") or None)
-                if changes:
-                    with open(config_path, "w", encoding="utf-8") as f:
-                        json.dump(cfg, f, indent=2, ensure_ascii=False)
-                    print(f"[~] Normalized {model_path.name}: {'; '.join(changes)}")
-                    created_configs.append(config_path)
-                else:
-                    print(f"[✓] Already OK: {model_path.name}")
-
-        except Exception as e:
-            print(f"[!] Error processing {model_path.name}: {e}")
-
-    return created_configs
+        if not config_path.exists():
+            cfg = make_config(model_path, model_type)
+            cfg["model"]["model_type"] = model_type
+            # запись configs/{stem}_config.json
+        else:
+            # загрузка, сверка model_type и variant (infer_variant),
+            # apply_defaults(...) → запись только при наличии изменений
 ```
+
+- Пропускаются converted-имена (`is_converted`: подстрока `_bf16` или `_converted`).
+- `_detect_model_type()` (`normalize_configs.py:33`) — по заголовку safetensors (`model_detector.detect_model_type`), имя файла не участвует; всё, что не `flux2`/`krea2`, становится `other`.
+- `apply_defaults()` возвращает список изменений для лога; запись — только если список не пуст.
 
 ---
 
 ## 2. Выбор конфига: `main_menu.py::run_model_single()`
 
-**Путь:** `main_menu.py:317`
+**Путь:** `main_menu.py:395` (блок выбора конфига — примерно строка 424)
 
 ```python
-# Выбор конфига — ищем по glob + используем CONFIGS_DIR из config_defaults
 configs_dir = CONFIGS_DIR
 configs = configs_for_model(model_path, detector_type)
 
 if not configs:
-    info(f"No {model_type} config found. Creating template...")
     from config_defaults import make_config
     default_cfg_path = configs_dir / f"{model_path.stem}_config.json"
     default_cfg_path.parent.mkdir(parents=True, exist_ok=True)
     template = make_config(model_path, detector_type)
-    template.setdefault("model", {}).update({"model_type": detector_type, "variant": ""})
+    template["model"].update({"model_type": detector_type, "variant": ""})
     template["model"]["variant"] = resolve_variant(model_path, template, detector_type)
     pr = preset_for(detector_type, model_path.name, explicit=template["model"]["variant"])
     template["generation"].update({k: pr[k] for k in ("width", "height", "num_steps", "guidance_scale")})
     template["output"]["output_dir"] = "S:/test/output"
-    with open(default_cfg_path, "w", encoding="utf-8") as f:
-        json.dump(template, f, indent=2, ensure_ascii=False)
+    # запись шаблона
     configs = [default_cfg_path]
+
+# Пользователь выбирает номер конфига или вводит путь вручную
+raw = load_config(config_path)              # ошибка JSONDecodeError → возврат в меню
+raw["model"]["models_dir"] = str(model_path.parent)
+raw["model"]["model_filename"] = model_path.name
+variant_name = resolve_variant(model_path, raw, detector_type)
+raw["model"]["model_type"] = detector_type
+raw["model"]["variant"] = variant_name
+Path(config_path).write_text(json.dumps(raw, indent=2, ensure_ascii=False), encoding="utf-8")
+app_config = AppConfig(config_path)
 ```
+
+- `configs_for_model()` (`main_menu.py:66`): сначала конфиги с `model.model_filename == model_path.name`; если таких нет — все с `model.model_type == detector_type`. Пропускаются `_presets`-файлы и converted-имена. Битый JSON пропускается.
+- `resolve_variant()` (`main_menu.py:83`): `model_variant.infer_variant` (config → metadata); при отсутствии — вопрос пользователю (Enter = первый допустимый вариант из `VARIANTS[detector_type]`).
+- **Важно:** при каждом запуске выбранный конфиг перезаписывается актуальными `models_dir`/`model_filename`/`variant`.
+- Режим `w` в цикле генерации записывает обновлённые `params` в секцию `generation` того же конфига.
 
 ---
 
 ## 3. Загрузка конфига: `config_loader.load_config()`
 
-**Путь:** `config_loader.py`
+**Путь:** `config_loader.py:55`
 
 ```python
-def load_config(path: str) -> dict:
-    """Load and validate JSON config."""
-    with open(path, "r", encoding="utf-8") as f:
-        cfg = json.load(f)
-    return cfg
+def _strict_pairs(pairs):
+    """Ловит дубликаты ключей в JSON — json.load молча берёт последний."""
+    d = {}
+    for k, v in pairs:
+        if k in d:
+            raise ValueError(f"Дубликат ключа '{k}' в JSON ...")
+        d[k] = v
+    return d
+
+def load_config(config_path: str | Path) -> dict[str, Any]:
+    config_path = Path(config_path)
+    if not config_path.is_file():
+        raise FileNotFoundError(f"Config file not found: {config_path}")
+    with open(config_path, "r", encoding="utf-8") as f:
+        config = json.load(f, object_pairs_hook=_strict_pairs)
+    return config
 ```
+
+- Дубликат ключа в JSON → `ValueError` (раньше `json.load` молча брал последний).
+- `CONFIGS_DIR = Path(__file__).parent / "configs"`.
+- Утилиты dot-ключей: `get_config_value(config, "a.b.c")`, `set_config_value(config, key, value)` (создаёт промежуточные словари).
+- `save_config(config, path)` — запись с `indent=2`, `ensure_ascii=False`.
+- `find_config_for_model()` — поиск конфига по `<stem>_config.json` → по `model_filename` → дефолтные `SDXLgen.json`/`SDgen.json`.
 
 ---
 
 ## 4. AppConfig: `app_config.AppConfig`
 
-**Путь:** `app_config.py`
+**Путь:** `app_config.py:13`
 
 ```python
 class AppConfig:
-    def __init__(self, config_path: str):
-        self.config_path = config_path
-        self.raw_config = load_config(config_path)
-        self.validate_config()
-        self.apply_defaults()
-
-    def validate_config(self):
-        """Validate required fields."""
-        ...
-
-    def apply_defaults(self):
-        """Apply missing defaults."""
-        ...
-
-    def get_output_dir(self) -> str:
-        return self.raw_config["output"]["output_dir"]
-
-    def get_output_format(self) -> str:
-        return self.raw_config["output"]["format"]
-
-    def get_output_quality(self) -> int:
-        return self.raw_config["output"]["quality"]
+    def __init__(self, config_path: str, model_path: Optional[str] = None):
+        self.config_path = Path(config_path).resolve()
+        self._config = load_config(self.config_path)
+        self.raw_config = self._config  # ссылка — reload обновляет на месте
+        # при переданном model_path подставляются model.models_dir/model_filename
+        self.device_config = get_device_config(self.raw_config)
+        self.model_path = self._get_model_path()
+        self.model_name = self.model_path.name
+        self.is_sdxl = self._detect_sdxl()          # model_detector.detect_sdxl_from_weights
+        self.torch_dtype = self._get_dtype()        # parse_dtype / get_auto_dtype
+        self.gen = self.raw_config.get("generation", {})
+        self.output = self.raw_config.get("output", {})
+        self.scheduler = self.raw_config.get("scheduler", {})
+        self.performance = self.raw_config.get("performance", {})
+        self.presets_path = self._find_presets_path()      # configs_old/...
 ```
+
+| Метод | Что делает |
+|-------|-----------|
+| `get(key, default)` / `set(key, value)` | dot-ключи (`"generation.num_steps"`) |
+| `__getitem__` / `__setitem__` / `__contains__` | то же через индексацию; отсутствие ключа → `KeyError` / `False` |
+| `reload()` | перечитывает файл и обновляет `self._config` **на месте** (держатели `raw_config` видят изменения) |
+| `save()` | `save_config(self._config, self.config_path)` |
+| `get_output_dir()` | `Path(output.output_dir)`, создаёт каталог |
+| `get_output_format()` | `output.format` (по умолчанию `"JPEG"`), `.upper()` |
+| `get_output_quality()` | `output.quality` (по умолчанию 100) |
+| `get_generation_params()` | словарь prompt/negative_prompt/width/height/num_steps/guidance_scale/num_images/seed |
+
+Секции `model`, `generation`, `output` читаются напрямую из `raw_config`; отсутствующие ключи добираются значениями по умолчанию в `get_output_*` и `get_generation_params`.
 
 ---
 
 ## 5. Резолв параметров: `config_defaults.resolve()`
 
-**Путь:** `config_defaults.py:72`
+**Путь:** `config_defaults.py:63`
 
 ```python
 def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
             explicit: str | None = None) -> tuple:
-    """Резолв параметров: session > config > preset.
-
-    Returns:
-        (params: dict, source: dict) — значения и источник каждого ключа.
-    """
     pr = preset_for(model_type, model_name, explicit)
     params, source = {}, {}
     for k in ("prompt", "negative_prompt", "width", "height",
@@ -221,19 +227,28 @@ def resolve(model_type: str, model_name: str, cfg_gen: dict, session: dict,
     return params, source
 ```
 
-**Приоритет:** session > config > preset
+**Приоритет:** `session` (`.session_params.json` по имени модели) > `config` (секция `generation`) > `preset` (`PRESETS`).
+
+Пресеты (`config_defaults.py:18`):
+
+| Ключ | num_steps | guidance_scale | width × height |
+|------|-----------|----------------|----------------|
+| `flux2_base` | 32 | 4.0 | 832 × 1152 |
+| `flux2_distilled` | 8 | 1.0 | 1024 × 1024 |
+| `krea2` | 8 | 0.0 | 832 × 1216 |
+| `other` | 28 | 5.5 | 832 × 1152 |
+
+Выбор пресета — `variant(model_type, explicit)` (`config_defaults.py:44`): явный вариант из конфига/metadata (`base`, `distilled`, `turbo`) → `PRESET_KEY`; иначе legacy по имени файла (`base` → `flux2_base`, `raw`/`base` → `krea2_raw`, которого нет в `PRESETS` → будет `KeyError`); иначе `flux2_distilled` / `krea2` / `other`.
 
 ---
 
 ## 6. Применить дефолты: `config_defaults.apply_defaults()`
 
-**Путь:** `config_defaults.py:120`
+**Путь:** `config_defaults.py:142`
 
 ```python
 def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
                    explicit: str | None = None) -> list:
-    """Дозаполняет пустое, правит опасное. Валидные значения пользователя не трогает.
-    Возвращает список изменений для лога."""
     ch, pr = [], preset_for(model_type, model_name, explicit)
     v = variant(model_type, model_name, explicit)
     gen = cfg.setdefault("generation", {})
@@ -246,76 +261,55 @@ def apply_defaults(cfg: dict, model_type: str, model_name: str = "",
             ch.append(f"{k} ← {pr[k]}")
     gen.setdefault("negative_prompt", "")
     gen.setdefault("seed", None)
+    gen.setdefault("max_sequence_length", 2048)
 
-    # Правка опасных значений
+    # правка опасных значений
     g, s = gen.get("guidance_scale", 1.0), gen.get("num_steps", pr["num_steps"])
     if v == "flux2_distilled":
-        if g > 1.0:
-            gen["guidance_scale"] = 1.0
-            ch.append(f"CFG {g} → 1.0 (distilled: CFG игнорируется)")
-        if s > 16:
-            gen["num_steps"] = 8
-            ch.append(f"steps {s} → 8 (distilled: 4-8 достаточно)")
+        if g > 1.0:  gen["guidance_scale"] = 1.0; ch.append("CFG → 1.0 (distilled)")
+        if s > 16:   gen["num_steps"] = 8;         ch.append("steps → 8 (distilled)")
     elif v == "flux2_base":
-        if g <= 1.0:
-            gen["guidance_scale"] = 4.0
-            ch.append(f"CFG {g} → 4.0 (base без CFG = мыло)")
-        if s < 20:
-            gen["num_steps"] = 32
-            ch.append(f"steps {s} → 32 (base недожог при <20)")
+        if g <= 1.0: gen["guidance_scale"] = 4.0; ch.append("CFG → 4.0 (base без CFG)")
+        if s < 20:   gen["num_steps"] = 32;        ch.append("steps → 32 (base)")
     elif v == "krea2":
-        if s > 12:
-            gen["num_steps"] = 8
-            ch.append(f"steps {s} → 8 (turbo: 8 достаточно)")
+        if s > 12:   gen["num_steps"] = 8;         ch.append("steps → 8 (turbo)")
 
-    # ... performance defaults
+    # model.torch_dtype → bfloat16 для flux2/krea2; performance.enable_model_cpu_offload → False
     return ch
+```
+
+- Дозаполняет пустое (в т.ч. `max_sequence_length = 2048`) и правит опасные значения; валидные значения пользователя не трогает.
+- `make_config()` (`config_defaults.py:103`) создаёт шаблон с секциями `devices`, `model`, `generation` (включая `max_sequence_length`), `scheduler` (informational), `output`, `performance`, `presets_file`. Секция `scheduler` в самом коде генерации не читается: реальный шедулер — `FlowMatchEulerDiscreteScheduler` из репо + динамический mu.
+
+---
+
+## 7. Нормализация: `normalize_configs.py`
+
+**Путь:** `normalize_configs.py`
+
+| Функция | Назначение |
+|---------|-----------|
+| `set_models_dir(path)` | запомнить папку моделей, `os.environ["SD_MODELS_DIR"] = path` |
+| `auto_create_configs_for_folder(folder)` (строка 50) | создать/нормализовать конфиги для всех `*.safetensors` / `*.ckpt` в папке |
+| `fix_scheduler()` (строка 111) | в конфигах `flux2`/`krea2` заменить `DPMSolverMultistepScheduler` → `FlowMatchEulerDiscreteScheduler` (`use_dynamic_shifting=True`, `algorithm_type=None`, `use_karras_sigmas=False`, удалить `solver_order`/`clip_skip`) |
+| `fix_output_dirs()` (строка 149) | убрать суффикс модели из `output.output_dir` (`S:/test/output/flux2` → `S:/test/output`) |
+
+CLI:
+```powershell
+.venv\Scripts\python.exe normalize_configs.py auto [--folder S:/test/models/checkpoints]
+.venv\Scripts\python.exe normalize_configs.py fix-scheduler
+.venv\Scripts\python.exe normalize_configs.py fix-output
 ```
 
 ---
 
-## 7. Исправление scheduler: `normalize_configs.fix_scheduler()`
+## 8. Сессия: `session_store.py`
 
-**Путь:** `normalize_configs.py:115`
+**Путь:** `session_store.py`
 
-```python
-def fix_scheduler() -> list[Path]:
-    """Исправляет scheduler в конфигах FLUX2/KREA2: DPMSolver → FlowMatchEulerDiscrete.
-
-    Для FLUX2 и KREA2 используется FlowMatchEulerDiscreteScheduler с dynamic shifting.
-    DPMSolverMultistepScheduler — унаследованный из SD-эпохи, несовместим с FLUX.2.
-    """
-    from config_defaults import is_converted
-    updated: list[Path] = []
-    for cfg_path in CONFIGS_DIR.glob("*.json"):
-        if "_presets" in cfg_path.name or is_converted(cfg_path.stem):
-            continue
-        try:
-            with open(cfg_path, "r", encoding="utf-8") as f:
-                cfg = json.load(f)
-
-            sched = cfg.get("scheduler", {})
-            old_type = sched.get("type", "")
-            model_type = _type_from_config(cfg)
-
-            if model_type in ("flux2", "krea2") and old_type == "DPMSolverMultistepScheduler":
-                cfg.setdefault("scheduler", {})["type"] = "FlowMatchEulerDiscreteScheduler"
-                cfg["scheduler"]["algorithm_type"] = None
-                cfg["scheduler"]["use_karras_sigmas"] = False
-                cfg["scheduler"]["use_dynamic_shifting"] = True
-                cfg["scheduler"].pop("solver_order", None)
-                cfg["scheduler"].pop("clip_skip", None)
-                with open(cfg_path, "w", encoding="utf-8") as f:
-                    json.dump(cfg, f, indent=2, ensure_ascii=False)
-                print(f"[~] {cfg_path.name}: DPMSolverMultistepScheduler → FlowMatchEulerDiscreteScheduler")
-                updated.append(cfg_path)
-            else:
-                print(f"[✓] {cfg_path.name}: scheduler OK")
-        except Exception as e:
-            print(f"[!] {cfg_path.name}: {e}")
-
-    return updated
-```
+- Хранилище `.session_params.json` в корне проекта: `{ "<model_filename>": {prompt, negative_prompt, width, height, num_steps, guidance_scale, seed, num_images} }`.
+- `load(model_name)` — словарь параметров для модели (или `{}` при ошибке чтения).
+- `save(model_name, params)` — перезапись записи модели (остальные записи сохраняются).
 
 ---
 
@@ -323,16 +317,17 @@ def fix_scheduler() -> list[Path]:
 
 | # | Модуль | Функция | Что делает |
 |---|--------|---------|-----------|
-| 1 | `main_menu.py` | `main()` | set_models_dir + auto_create_configs |
-| 2 | `main_menu.py` | `run_model_single()` | configs_for_model + load_config + AppConfig |
-| 3 | `normalize_configs.py` | `auto_create_configs_for_folder()` | Создать/обновить конфиги для всех моделей |
-| 4 | `normalize_configs.py` | `fix_scheduler()` | DPMSolver → FlowMatchEulerDiscrete |
-| 5 | `config_defaults.py` | `make_config()` | Создать шаблон конфига |
-| 6 | `config_defaults.py` | `apply_defaults()` | Нормализация + правка опасных значений |
-| 7 | `config_defaults.py` | `resolve()` | session > config > preset |
-| 8 | `config_loader.py` | `load_config()` | Загрузка JSON |
-| 9 | `app_config.py` | `AppConfig.__init__()` | Валидация + дефолты |
-| 10 | `model_variant.py` | `infer_variant()` | base/distilled/turbo/raw |
+| 1 | `main_menu.py` | `main()` (597) | `set_models_dir` + `auto_create_configs_for_folder` |
+| 2 | `main_menu.py` | `run_model_single()` (395) | выбор конфига, правка, запись, `AppConfig` |
+| 3 | `normalize_configs.py` | `auto_create_configs_for_folder()` (50) | создать/обновить конфиги для всех моделей |
+| 4 | `normalize_configs.py` | `fix_scheduler()` (111) | DPMSolver → FlowMatchEulerDiscrete |
+| 5 | `config_defaults.py` | `make_config()` (103) | создать шаблон конфига |
+| 6 | `config_defaults.py` | `apply_defaults()` (142) | нормализация + правка опасных значений |
+| 7 | `config_defaults.py` | `resolve()` (63) | session > config > preset |
+| 8 | `config_loader.py` | `load_config()` (55) | загрузка JSON, ловля дублей ключей |
+| 9 | `app_config.py` | `AppConfig` (13) | dot-ключи, reload/save, output-настройки |
+| 10 | `model_variant.py` | `infer_variant()` (39) | base/distilled/turbo: config → metadata |
+| 11 | `session_store.py` | `load()` / `save()` | параметры сессии в `.session_params.json` |
 
 ---
 
@@ -341,16 +336,17 @@ def fix_scheduler() -> list[Path]:
 ```
 main_menu.py
   ├─ from normalize_configs import set_models_dir, auto_create_configs_for_folder
-  ├─ from config_defaults import CONFIGS_DIR, preset_for, resolve, print_params
+  ├─ from config_defaults import CONFIGS_DIR, preset_for, is_converted, SIZES, resolve, print_params
   ├─ from config_loader import load_config
   ├─ from app_config import AppConfig
-  │
-  ├─ set_models_dir(str(SESSION_MODEL_DIR))
-  ├─ auto_create_configs_for_folder(str(SESSION_MODEL_DIR))
-  ├─ configs = configs_for_model(model_path, detector_type)
-  ├─ raw = load_config(config_path)
-  ├─ app_config = AppConfig(config_path)
-  └─ params, src = resolve(detector_type, model_path.name, cfg_gen, session, explicit=variant_name)
+  └─ from model_variant import repo_for
+```
+
+```
+config_defaults.py → from config_loader import CONFIGS_DIR
+normalize_configs.py → from config_loader import CONFIGS_DIR
+normalize_configs.py (внутри) → model_detector.detect_model_type, model_variant.infer_variant, config_defaults
+app_config.py → config_loader (load_config, get/set_config_value, save_config, _SENTINEL, get_device_config)
 ```
 
 ---
@@ -360,11 +356,11 @@ main_menu.py
 | Шаг | Откуда | Куда | Что передаётся | Тип |
 |-----|--------|------|---------------|-----|
 | 1 | main_menu | set_models_dir | path | str |
-| 2 | main_menu | auto_create_configs | folder | str |
-| 3 | auto_create_configs | detect_model_type | model_path | Path |
+| 2 | main_menu | auto_create_configs_for_folder | folder | str |
+| 3 | auto_create_configs | model_detector.detect_model_type | model_path | Path |
 | 4 | auto_create_configs | make_config | model_path, model_type | Path, str |
 | 5 | auto_create_configs | infer_variant | model_type, model_path, cfg | str, Path, dict |
-| 6 | auto_create_configs | apply_defaults | cfg, model_type, model_name | dict, str, str |
+| 6 | auto_create_configs | apply_defaults | cfg, model_type, model_name, explicit | dict, str, str, str |
 | 7 | run_model_single | load_config | config_path | str |
 | 8 | run_model_single | AppConfig | config_path | str |
 | 9 | run_model_single | resolve | model_type, model_name, cfg_gen, session, explicit | str, str, dict, dict, str |
@@ -375,11 +371,11 @@ main_menu.py
 
 | Модуль | Зачем | Кто вызывает |
 |--------|-------|-------------|
-| `config_defaults.py` | make_config, apply_defaults, resolve, preset_for | normalize_configs, main_menu |
+| `config_defaults.py` | make_config, apply_defaults, resolve, preset_for | normalize_configs, main_menu, генераторы |
 | `model_detector.py` | detect_model_type | normalize_configs |
-| `model_variant.py` | infer_variant | normalize_configs |
-| `config_loader.py` | load_config | main_menu, app_config |
-| `app_config.py` | AppConfig (validate + defaults) | main_menu |
+| `model_variant.py` | infer_variant, repo_for | normalize_configs, main_menu |
+| `config_loader.py` | load_config, CONFIGS_DIR | main_menu, app_config, config_defaults |
+| `app_config.py` | AppConfig | main_menu, ui_simple |
 | `huggingface_hub` | snapshot_download (download_klein_components) | normalize_configs (опционально) |
 
 ---
@@ -392,32 +388,27 @@ if not config_path.exists():
     cfg = make_config(model_path, model_type)
     # создать новый
 else:
-    with open(config_path, "r") as f:
-        cfg = json.load(f)
-    changes = []
-    # нормализация
+    cfg = json.load(...)        # нормализация
+    changes = apply_defaults(...)
 ```
 
 ### 2. Variant из config vs metadata
 ```python
-if v == "turbo":
-    self._is_turbo, src = True, "config"
-elif flag is not None:
-    self._is_turbo, src = str(flag).lower() != "false", "metadata"
-else:
-    self._is_turbo, src = True, "default(turbo)"
+v, src = infer_variant(model_type, model_path, raw)   # config → metadata → ('', 'none')
+if not v:                                              # спросить один раз
+    choice = ask_choice(...)
 ```
 
 ### 3. Правка опасных значений
 ```python
 if v == "flux2_distilled":
-    if g > 1.0:
-        gen["guidance_scale"] = 1.0
-        ch.append(f"CFG {g} → 1.0 (distilled: CFG игнорируется)")
+    if g > 1.0: gen["guidance_scale"] = 1.0
+    if s > 16:  gen["num_steps"] = 8
 elif v == "flux2_base":
-    if g <= 1.0:
-        gen["guidance_scale"] = 4.0
-        ch.append(f"CFG {g} → 4.0 (base без CFG = мыло)")
+    if g <= 1.0: gen["guidance_scale"] = 4.0
+    if s < 20:   gen["num_steps"] = 32
+elif v == "krea2":
+    if s > 12:   gen["num_steps"] = 8
 ```
 
 ### 4. Scheduler fix
@@ -438,7 +429,7 @@ main_menu.py::main()
   ├─ auto_create_configs_for_folder(path)
   │   ├─ Для каждой модели:
   │   │   ├─ detect_model_type() → flux2/krea2/other
-  │   │   ├─ infer_variant() → base/distilled/turbo/raw
+  │   │   ├─ infer_variant() → base/distilled/turbo
   │   │   ├─ Если конфиг не существует → make_config()
   │   │   └─ Если существует → apply_defaults()
   │   └─ Возвращает список созданных/обновлённых
@@ -446,11 +437,12 @@ main_menu.py::main()
   └─ run_model_single()
       ├─ configs_for_model(model_path, detector_type) → связанные + семейные
       ├─ load_config(config_path) → raw_config
-      ├─ AppConfig(config_path) → validate + defaults
+      ├─ правка path/filename/variant → запись
+      ├─ AppConfig(config_path)
       └─ resolve(detector_type, model_path.name, cfg_gen, session, explicit=variant)
           └─ session > config > preset
 ```
 
-**Конфиги живут** в `configs/` между запусками. `auto_create_configs_for_folder()` обновляет их при каждом старте.
+**Конфиги живут** в `configs/` между запусками; `auto_create_configs_for_folder()` обновляет их при каждом старте.
 
-**Session params** живут в `.session_params.json` между запусками генерации (в одном процессе).
+**Session params** живут в `.session_params.json` между запусками и применяются в `resolve()`.

@@ -30,7 +30,7 @@ uv venv .venv
 **При первом запуске `main_menu.py` автоматически:**
 1. Определяет GPU (Blackwell sm_120 → cu132)
 2. Проверяет `torch==2.15.0+cu132` и `torchvision==0.29.2+cu132`
-3. Устанавливает зависимости через `uv sync` или `pip`
+3. Устанавливает недостающие зависимости через `uv pip install` или `pip`
 4. Показывает VRAM и рекомендует backend
 
 ---
@@ -57,22 +57,27 @@ uv venv .venv
 ```
 ┌─────────────────────────────────────────────────────┐
 │  GPU 0 (RTX 5060 Ti 16GB)                           │
-│  ├── FLUX.2 Klein Transformer (FP8 storage)        │
-│  │   └── enable_layerwise_casting(fp8→bf16)        │
-│  └── VAE (BF16, AutoencoderKLFlux2)                │
+│  ├── FLUX.2 Klein Transformer (FP8 native scaled_mm)│
+│  │   └── fallback: enable_layerwise_casting(fp8→bf16)│
+│  └── Krea2 Transformer (FP8 W8A8; часть блоков на   │
+│      GPU1 при model.blocks_on_gpu1 > 0)             │
 ├─────────────────────────────────────────────────────┤
 │  GPU 1 (RTX 5060 Ti 16GB)                           │
-│  ├── Qwen3-8B Text Encoder (NF4 quantized)         │
-│  └── [опционально] Qwen2-VL 4B (Krea2)             │
+│  ├── FLUX.2: AutoencoderKLFlux2 (BF16) +            │
+│  │          Qwen3-8B Text Encoder (NF4)             │
+│  └── Krea2: AutoencoderKLQwenImage (BF16) +         │
+│             Qwen3-VL-4B Text Encoder (BF16)         │
 └─────────────────────────────────────────────────────┘
 ```
 
-### VRAM usage
+### VRAM usage (оценочно)
 
 | Модель | GPU 0 | GPU 1 |
 |--------|-------|-------|
-| **FLUX.2 Klein** | ~12 GB (FP8 DiT + VAE) | ~6 GB (NF4 TE) |
-| **Krea2 Turbo** | ~10 GB (FP8 SingleStreamDiT) | ~8 GB (Qwen2-VL + VAE) |
+| **FLUX.2 Klein** | ~9–10 GB (FP8 DiT) | ~8 GB (NF4 TE + VAE BF16) |
+| **Krea2 Turbo** | ~10 GB (FP8 W8A8 DiT) | ~10 GB (Qwen3-VL-4B + VAE BF16) |
+
+Точная раскладка и декод VAE — в `docs/generation_flux2.md` и `docs/generation_krea2.md`.
 
 ---
 
@@ -80,49 +85,55 @@ uv venv .venv
 
 ```
 S:/test/
-├── main_menu.py          # Главное меню + авто-установка зависимостей
-├── main_utils.py         # CUDA detection, GPU info, venv creation
+├── main_menu.py          # Главное меню + авто-установка зависимостей (или запуск ui_simple.py)
+├── main_utils.py         # CUDA detection, GPU info, venv, установка зависимостей
 ├── run.bat               # Стартовый скрипт (создаёт .venv)
 ├── ui_simple.py          # Web UI (Gradio) → http://127.0.0.1:7862
-├── generator.py          # Базовый генератор (SD 1.5 / SDXL)
 ├── flux2_generator.py    # FLUX.2 Klein pipeline (2x GPU)
+├── flux2_fp8_native.py   # FLUX.2 native FP8 загрузка (Blackwell)
 ├── krea_generator.py     # Krea2 Turbo pipeline (2x GPU)
-├── krea2_fp8_native.py   # Krea2 FP8 native оптимизации
-├── blackwell_optimizer.py# FP8/BF8 утилиты для RTX 50xx (Blackwell)
-├── fp8_cast_fixer.py     # FP8 cast fixer
-├── convert_fp8_checkpoint.py # Конвертер FP8 checkpoint
+├── krea2_fp8_native.py   # Krea2 W8A8 native загрузчик и custom forward
+├── quant_loader.py       # split_recipes + inject FP8/NVFP4 Linear
+├── quant_runtime.py      # NVFP4Linear / build_linear
+├── fp8_runtime.py        # FP8Linear + quantize_weight
+├── convert_fp8_checkpoint.py # Remap FP8 checkpointов (native и деквант)
+├── fp8_cast_fixer.py     # fp32 norm → bf16 после layerwise casting
+├── blackwell_optimizer.py# FP8/BF16 утилиты для RTX 50xx (Blackwell)
 │
-├── model_loader.py       # Универсальный загрузчик моделей
-├── model_detector.py     # Fingerprint detector (flux2/krea2/flux/sdxl)
-├── model_probe.py        # FP8 scaled_mm GPU test
-├── model_test.py         # Probe safetensors + вердикт + HF cache check
-├── model_cache.py        # Кэш загрузчиков (process-level)
-├── model_keys.py         # Анализ ключей весов
-├── model_variant.py      # Определение варианта (base/distilled/turbo)
+├── model_detector.py     # Фасад детекции (model_probe + model_keys)
+├── model_probe.py        # Fingerprint + RULES + quant detection
+├── model_keys.py         # Анализ state_dict, remapping ключей, dtype utils
+├── model_test.py         # Probe safetensors + вердикт + repo/HF cache check
+├── model_cache.py        # Кэш загрузчиков/генераторов (process-level)
+├── model_variant.py      # Вариант модели (base/distilled/turbo): config → metadata
 │
 ├── app_config.py         # Централизованная конфигурация приложения
 ├── config_loader.py      # Загрузка и валидация JSON конфигов
-├── config_defaults.py    # Дефолтные конфиги, пресеты, размеры
+├── config_defaults.py    # Пресеты, дефолты, resolve (session > config > preset)
 ├── normalize_configs.py  # Нормализация конфигов, авто-создание
-├── session_store.py      # Сохранение/загрузка сессий (params)
+├── session_store.py      # Сохранение/загрузка сессий (.session_params.json)
 ├── cpu_workers.py        # Авто-определение пулов потоков по железу
 │
-├── saves.py              # ImageSaver (PNG/JPEG, metadata)
-├── preview.py            # Превью изображений
+├── saves.py              # ImageSaver (PNG/JPEG/WEBP + metadata)
+├── preview.py            # Превью изображений (Tk)
 ├── monitor.py            # SystemMonitor (CPU/RAM/GPU/VRAM)
 ├── colors.py             # Цветное форматирование вывода
+├── png_info.py           # Чтение метаданных PNG/JPEG/WEBP (CLI)
+├── validate_quant.py     # Оракул FP8/NVFP4 и дамп архитектуры чекпойнта
 ├── prompt.txt            # Текущий промпт
 │
 ├── docs/                 # Документация
-│   ├── cache.md          # Кэширование моделей
-│   ├── configs.md        # Конфигурация
+│   ├── startup.md        # Запуск, зависимости, Web UI
 │   ├── generation_flux2.md
 │   ├── generation_krea2.md
-│   ├── search.md         # Поиск по кэшу
-│   ├── startup.md        # Запуск и инициализация
-│   └── test_model.md     # Тестирование моделей
+│   ├── test_model.md     # Probe safetensors, вердикт, GPU FP8 тест
+│   ├── configs.md        # Конфигурация, пресеты, нормализация
+│   ├── cache.md          # Кэш генераторов и сессии
+│   ├── search.md         # Детекция моделей: fingerprint → RULES
+│   └── TODO_seed_stuck.md
+├── configs/              # JSON-конфиги моделей (контент автосоздаётся)
 ├── reports/              # Отчёты probe и метаданные моделей
-├── samples/              # Образцы кода, сниппеты, аудиты
+├── samples/              # Образцы кода, сниппеты, аудиты (не в git)
 ├── .hwinfo.json          # Кэш информации о железе
 ├── .model_history.json   # История папок с моделями
 ├── .session_params.json  # Параметры текущей сессии
@@ -135,6 +146,8 @@ S:/test/
 ---
 
 ## 🔧 Меню
+
+Консольное меню используется, если `ui_simple.py` отсутствует. При наличии `ui_simple.py` `main_menu.py` после выбора папки запускает Web-UI и после его закрытия завершается.
 
 ```
   1 - FLUX 2.0 (FP4 mixed / FP8, 2x GPU)
@@ -151,27 +164,26 @@ S:/test/
 ```
 
 Открывает Gradio UI на `http://127.0.0.1:7862`.
-- Автопереход из консоли (main_menu.py) после выбора папки
-- Выбор модели из папки, параметры только в памяти
+- Автопереход из консоли (`main_menu.py`) после выбора папки — запускает `ui_simple.py --folder ...`
 - Выбор модели из папки
-- Настройка параметров (prompt, CFG, steps, seed, размер)
+- Настройка параметров (prompt, CFG, steps, seed, размер ×64)
 - Генерация с live-превью
-- Параметры только в памяти (конфиги/история не пишутся)
+- Параметры только в памяти (конфиги/история/сессия не пишутся; при отсутствии конфига модели Web-UI может один раз создать шаблон через `auto_create_configs_for_folder`)
 
 ### Пункт 3: Тест модели
 
 | Подпункт | Описание |
 |----------|----------|
-| **1** | Probe одного файла: архитектура, квантизация, вердикт (loader/pipeline/TE), VRAM estimate, HF cache check |
-| **2** | Batch probe всех файлов + `probe_report.json` |
-| **3** | GPU FP8 test (`scaled_mm` tensorwise/rowwise/bias) |
+| **1** | Probe одного файла: архитектура, квантизация, рецепты, вердикт (loader/pipeline/TE), VRAM estimate, repo check (локальная папка / HF cache) |
+| **2** | Batch probe всех файлов + `probe_report.json` (в текущей папке) |
+| **3** | GPU FP8 test (`scaled_mm`: tensorwise / rowwise / bias + NVFP4/MXFP8 пробы) |
 | **4** | Полный аудит (файлы + GPU) в один JSON |
 
 **Pre-flight verdict:** перед запуском FLUX.2/Krea2 автоматически показывает:
 - Архитектура (flux2/krea2/flux/sdxl)
-- Рекомендуемый загрузчик (`Flux2Transformer2DModel` vs `FluxTransformer2DModel`)
+- LOADER_MAP (справочно: загрузчик / пайплайн / TE)
 - VRAM estimate (предупреждение если >16GB)
-- HF cache status (готовы ли компоненты для offline-загрузки)
+- Repo check: локальная папка репо, иначе HF cache (готовы ли компоненты для offline-загрузки)
 
 ---
 
@@ -183,34 +195,37 @@ S:/test/
 {
   "generation": {
     "width": 832,
-    "height": 1216,
-    "num_steps": 28,
-    "guidance_scale": 3.5,
+    "height": 1152,
+    "num_steps": 32,
+    "guidance_scale": 4.0,
     "num_images": 1,
-    "seed": null
+    "seed": null,
+    "max_sequence_length": 2048
   }
 }
 ```
 
-- **Steps:** 28–50 (base модель, не дистиллированная)
-- **CFG:** 3.5–4.5 (настоящий CFG с негативным промптом)
-- **Resolution:** 832×1216 (модель обучена на 1024)
+- **Пресеты `config_defaults`:** base — 32 шага / CFG 4.0 / 832×1152; distilled — 8 шагов / CFG 1.0 / 1024×1024.
+- **Steps (base):** нормализация поднимает `<20` шагов до 32; **CFG (base):** `≤1.0` поднимается до 4.0 (CFG с негативным промптом).
+- **Distilled:** CFG `>1.0` опускается до 1.0, шаги `>16` — до 8.
+- **Resolution:** 832×1152 по умолчанию (модель обучена на 1024).
+- **max_sequence_length:** 2048 по умолчанию; при превышении промпт обрезается с предупреждением.
 
 ### Krea2 Turbo параметры
 
 ```json
 {
   "generation": {
-    "width": 1024,
-    "height": 1024,
+    "width": 832,
+    "height": 1216,
     "num_steps": 8,
     "guidance_scale": 0.0
   }
 }
 ```
 
-- Turbo режим: 8 steps, CFG=0.0, mu=1.15
-- Raw режим не помещается на 2x16GB
+- Turbo режим: 8 steps, CFG=0.0, mu=1.15; при `num_steps > 12` нормализация ставит 8.
+- Вариант определяется: config → metadata (`krea2_is_distilled` / `is_distilled`) → `turbo` по умолчанию.
 
 ### CPU Workers — авто по железу
 
@@ -251,26 +266,27 @@ S:/test/
 ### Проверка safetensors файла
 
 ```powershell
-# Probe заголовка (без загрузки весов)
-python model_test.py S:/models/flux-2-klein-base-9b-fp8.safetensors
+# Probe заголовка одного файла (без загрузки весов), JSON в stdout
+.venv\Scripts\python.exe model_probe.py --detect-file "S:\test\models\checkpoints\flux-2-klein-base-9b-fp8.safetensors"
 
-# Или через меню: пункт 3 → 1
+# Или через меню: пункт 3 → 1 (model_test.py <папка с моделями>)
 ```
 
 **Ищет:**
-- `double_stream_modulation_img` → flux2
-- `txtfusion` + `mod.lin` → krea2
-- `double_blocks` + `single_transformer_blocks` → flux
-- dtype: `F8_E4M3` → fp8, `U8` + `weight_scale_2` → nvfp4
+- `double_stream_modulation_img.` + `double_stream_modulation_txt.` → flux2
+- `txtfusion.` + `last.modulation.` → krea2
+- `double_blocks.` + `single_blocks.` / `single_transformer_blocks.` → flux
+- dtype: `F8_E4M3` → fp8; `U8` + `weight_scale` + `weight_scale_2` → nvfp4
 
 ### Проверка GPU FP8
 
 ```powershell
 # Меню: пункт 3 → 3
-# Тестирует:
-#   - tensorwise scaled_mm (scale_a, scale_b)
-#   - rowwise scaled_mm (scale_a[M,1], scale_b[1,N])
+# Тестирует torch._scaled_mm:
+#   - tensorwise (scale_a, scale_b)
+#   - rowwise (scale_a[M,1], scale_b[1,N])
 #   - tensorwise с bias
+#   - NVFP4 block16 и MXFP8 block32 (пробы для sm_120)
 ```
 
 ---
@@ -281,7 +297,7 @@ python model_test.py S:/models/flux-2-klein-base-9b-fp8.safetensors
 
 **Причина:** используется `FluxTransformer2DModel` (FLUX.1) вместо `Flux2Transformer2DModel` (FLUX.2).
 
-**Решение:** `flux2_generator.py` уже исправлен → `Flux2Transformer2DModel.from_single_file(config=REPO, subfolder='transformer')`.
+**Решение:** `flux2_generator.py` использует `Flux2Transformer2DModel` (`load_config` + `from_config` + загрузка весов через `flux2_fp8_native.load_transformer_fp8()` или `load_state_dict(assign=True)` в fallback), а не `FluxTransformer2DModel`.
 
 ### `torchvision` не устанавливается
 
@@ -299,7 +315,7 @@ python model_test.py S:/models/flux-2-klein-base-9b-fp8.safetensors
 
 **Причина:** BF16 weights 9B ≈ 18 GB не влезает в 16 GB.
 
-**Решение:** `enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)` → хранение ~9.6 GB.
+**Решение:** на Blackwell используется native FP8 (`flux2_fp8_native.load_transformer_fp8()` → `torch._scaled_mm`); fallback при отсутствии FP8 — `enable_layerwise_casting(storage_dtype=torch.float8_e4m3fn, compute_dtype=torch.bfloat16)` (~9.6 GB хранения). VAE и TE вынесены на GPU 1.
 
 ---
 

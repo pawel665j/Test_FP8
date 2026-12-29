@@ -7,9 +7,9 @@ main_menu.py::run_model_single()
   │
   ├─ model_cache.get(Flux2Generator, app_config, model_path, repo)
   │   │
-  │   ├─ key_for(model_path, repo) → "path|repo|mtime"
+  │   ├─ key_for(model_path, repo) → "path|repo|mtime_ns"
   │   ├─ Если в кэше:
-  │   │   ├─ gen.ensure_on_gpu() → restore из RAM если parked
+  │   │   ├─ gen.ensure_on_gpu() → restore из RAM если parked (Krea2)
   │   │   ├─ _ORDER.remove(k) → _ORDER.append(k) → LRU update
   │   │   └─ return gen
   │   └─ Если нет:
@@ -30,25 +30,24 @@ main_menu.py::run_model_single()
 
 ## 1. Точка входа: `main_menu.py::run_model_single()`
 
-**Путь:** `main_menu.py:337`
+**Путь:** `main_menu.py:395` (получение генератора — строка 494)
 
 ```python
 # Получение генератора из кэша
-from model_cache import get as get_gen
-gen = get_gen(generator_class, app_config, model_path, repo)
+from model_variant import repo_for
+repo = repo_for(detector_type, variant_name)
+gen = model_cache.get(generator_class, app_config, model_path, repo)
 
-# Генерация
+# Генерация (в цикле до выхода по 0)
 gen.generate(**params, model_name=model_type)
-
-# Сохранение сессии
 session_store.save(model_path.name, params)
 ```
 
 **Входные данные:**
 - `generator_class` = `Flux2Generator` или `KreaGenerator`
-- `app_config` = AppConfig (конфигурация)
-- `model_path` = Path к .safetensors
-- `repo` = str (HF-репо или локальная папка)
+- `app_config` = AppConfig (конфигурация выбранного конфига)
+- `model_path` = Path к `.safetensors`
+- `repo` = str из `model_variant.repo_for(model_type, variant_name)`; используется только как часть ключа кэша
 
 ---
 
@@ -60,51 +59,50 @@ session_store.save(model_path.name, params)
 _CACHE: dict = {}
 _ORDER: list = []
 
-def get(generator_class, app_config, model_path, repo):
-    """Get or create a generator from the process-level cache.
+def key_for(model_path, repo: str) -> str:
+    p = Path(model_path)
+    return f"{p.resolve()}|{repo}|{p.stat().st_mtime_ns}"
 
-    Если генератор был evicted в RAM, перезагружает transformer+VAE на GPU0.
-    Если VRAM полный, evicts LRU-запись перед созданием нового.
-    """
+def get(generator_class, app_config, model_path, repo):
+    """Get or create a generator from the process-level cache."""
     k = key_for(model_path, repo)
 
     if k in _CACHE:
         gen = _CACHE[k]
-        gen.ensure_on_gpu()          # from RAM if parked
+        gen.ensure_on_gpu()          # from RAM if parked (только Krea2)
         _ORDER.remove(k)
         _ORDER.append(k)             # LRU update
         return gen
 
-    # VRAM full — evict LRU
+    # Кэш-мисс: сначала выгружаем всё (реально держится одна запись)
     evict_all()
 
     gen = generator_class(app_config)
-    gen.ensure_on_gpu()
+    gen.ensure_on_gpu()              # сборка пайплайна сразу
     _CACHE[k] = gen
     _ORDER.append(k)
     return gen
 ```
 
-**Ключ кэша:** `key_for(model_path, repo)` → `"{path.resolve()}|{repo}|{mtime_ns}"`
+**Ключ кэша:** `key_for(model_path, repo)` → `"{path.resolve()}|{repo}|{mtime_ns}"` — смена файла модели или repo даёт новый ключ.
 
 **Уровни резидентности:**
 | Уровень | Статус | Время повторного запуска |
 |---------|--------|-------------------------|
-| 1 | VRAM-resident | 0s (мгновенно) |
-| 2 | RAM-parked | 1-2s (reload transformer+VAE) |
-| 3 | disk | 40-60s (cold start) |
+| 1 | VRAM-resident | 0 s (мгновенно) |
+| 2 | RAM-parked (только Krea2, `park_to_ram`) | 1–2 s (restore transformers/VAE) |
+| 3 | disk | холодный старт |
 
-**TE (Qwen3 NF4) НЕ parked** — живёт на GPU1 постоянно.
+> `Flux2Generator` не поддерживает park — его `unload()` только сбрасывает ссылки и чистит кэш. TE у Krea2 остаётся на GPU1 и в park не участвует.
 
 ---
 
 ## 3. Eviction: `model_cache.evict_all()`
 
-**Путь:** `model_cache.py:48`
+**Путь:** `model_cache.py:55`
 
 ```python
 def evict_all():
-    """Unload all cached generators and free VRAM/RAM."""
     for k in list(_ORDER):
         try:
             _CACHE[k].unload()
@@ -116,13 +114,13 @@ def evict_all():
     torch.cuda.empty_cache()
 ```
 
-**Вызывается:** когда кэш переполнен (только одна запись в кэше).
+**Вызывается:** при кэш-миссе перед созданием нового генератора, а также из `clear_model_cache()` (меню, пункт 0).
 
 ---
 
 ## 4. Generator.ensure_on_gpu()
 
-**Путь:** `flux2_generator.py:260`, `krea_generator.py:210`
+**Путь:** `flux2_generator.py:336`, `krea_generator.py:236`
 
 ```python
 # Flux2Generator
@@ -138,7 +136,7 @@ def ensure_on_gpu(self):
         self._pipe = self._build_pipeline()
         self._parked = False
     elif self._parked:
-        restore_devices(self._pipe.transformer)  # из RAM
+        restore_devices(self._pipe.transformer)  # из krea2_fp8_native
         self._pipe.vae.to(self._device_1)
         self._parked = False
         info("Transformer+VAE: RAM -> GPU")
@@ -149,7 +147,7 @@ def ensure_on_gpu(self):
 
 ## 5. Generator.unload()
 
-**Путь:** `flux2_generator.py:268`, `krea_generator.py:220`
+**Путь:** `flux2_generator.py:342`, `krea_generator.py:256`
 
 ```python
 # Flux2Generator
@@ -166,15 +164,14 @@ def unload(self):
     self._pipe = None
     self._loaded = False
     self._parked = False
-    gc.collect()
-    torch.cuda.empty_cache()
+    gc.collect(); torch.cuda.empty_cache()
 ```
 
 ---
 
 ## 6. Park/Restore (только Krea2)
 
-**Путь:** `krea_generator.py:210`
+**Путь:** `krea_generator.py:247`
 
 ```python
 def park_to_ram(self):
@@ -187,39 +184,28 @@ def park_to_ram(self):
     info("Transformer+VAE: GPU -> RAM")
 ```
 
-**Зачем:** Krea2 не помещается в 16GB на одном GPU. Park/restore позволяет переносить модель в RAM и обратно.
+**Зачем:** экономить VRAM на 16GB картах — Transformer и VAE переезжают в RAM, TE остаётся на GPU1. Следующий `ensure_on_gpu()` вернёт их на исходные устройства (`restore_devices` по `_k2_device`, VAE — на GPU1).
+
+> В автоматическом коде (`model_cache`, `main_menu`) `park_to_ram()` сейчас не вызывается — только вручную/прикладным кодом.
 
 ---
 
 ## 7. Session Store: `session_store`
 
-**Путь:** `session_store.py` (файл не прочитан, но используется в main_menu.py)
+**Путь:** `session_store.py`
 
 ```python
-# main_menu.py::run_model_single()
-session_store.save(model_path.name, params)
+STORE = Path(__file__).parent / ".session_params.json"
+KEYS = ("prompt", "negative_prompt", "width", "height",
+        "num_steps", "guidance_scale", "seed", "num_images")
 
-# params: dict с prompt, width, height, num_steps, guidance_scale, seed, num_images
-# source: dict с источником каждого параметра (session, config, preset)
+def load(model_name: str) -> dict:      # читает запись модели из .session_params.json
+def save(model_name: str, params: dict) # пишет {model_name: {k: params[k] for k in KEYS}}
 ```
 
-**Файл:** `.session_params.json`
+**Файл:** `.session_params.json` — `{ "<model_filename>": {prompt, negative_prompt, width, height, num_steps, guidance_scale, seed, num_images}, ... }`.
 
-```json
-{
-  "model_filename": {
-    "prompt": "session",
-    "width": "session",
-    "height": "session",
-    "num_steps": "session",
-    "guidance_scale": "session",
-    "seed": "session",
-    "num_images": "session"
-  }
-}
-```
-
-**Использование:** `resolve()` в `config_defaults.py` берёт параметры из session > config > preset.
+**Использование:** `resolve()` в `config_defaults.py` берёт параметры `session > config > preset`.
 
 ---
 
@@ -227,14 +213,14 @@ session_store.save(model_path.name, params)
 
 | # | Модуль | Функция | Что делает |
 |---|--------|---------|-----------|
-| 1 | `main_menu.py` | `run_model_single()` | Точка входа: get() + generate() + save() |
-| 2 | `model_cache.py` | `get()` | Получение/создание генератора из кэша |
-| 3 | `model_cache.py` | `key_for()` | Уникальный ключ: path|repo|mtime |
-| 4 | `model_cache.py` | `evict_all()` | Очистка кэша, unload всех |
-| 5 | `flux2_generator.py` | `Flux2Generator.ensure_on_gpu()` | Загрузка или возврат из кэша |
-| 6 | `flux2_generator.py` | `Flux2Generator.unload()` | Очистка embed_cache + empty_cache |
-| 7 | `krea_generator.py` | `KreaGenerator.ensure_on_gpu()` | Загрузка или restore из RAM |
-| 8 | `krea_generator.py` | `KreaGenerator.park_to_ram()` | Перенос в RAM (VRAM экономия) |
+| 1 | `main_menu.py` | `run_model_single()` (395) | Точка входа: get() + generate() + save() |
+| 2 | `model_cache.py` | `get()` (30) | Получение/создание генератора из кэша |
+| 3 | `model_cache.py` | `key_for()` (24) | Уникальный ключ: `path|repo|mtime_ns` |
+| 4 | `model_cache.py` | `evict_all()` (55) | Очистка кэша, unload всех |
+| 5 | `flux2_generator.py` | `ensure_on_gpu()` (336) | Загрузка или возврат из кэша |
+| 6 | `flux2_generator.py` | `unload()` (342) | Очистка embed_cache + empty_cache |
+| 7 | `krea_generator.py` | `ensure_on_gpu()` (236) | Загрузка или restore из RAM |
+| 8 | `krea_generator.py` | `park_to_ram()` (247) | Перенос в RAM (VRAM экономия) |
 | 9 | `session_store.py` | `save()` | Сохранение параметров сессии |
 | 10 | `session_store.py` | `load()` | Загрузка параметров сессии |
 
@@ -244,12 +230,13 @@ session_store.save(model_path.name, params)
 
 ```
 main_menu.py
-  ├─ from model_cache import _LOADER_CACHE, get as get_gen, evict_all
-  ├─ from session_store import save as save_session, load as load_session
+  ├─ from model_cache import _LOADER_CACHE, get, evict_all
+  ├─ import model_cache
+  ├─ import session_store
   │
-  ├─ gen = get_gen(Flux2Generator, app_config, model_path, repo)
+  ├─ gen = model_cache.get(Flux2Generator, app_config, model_path, repo)
   ├─ gen.generate(**params)
-  └─ save_session(model_path.name, params)
+  └─ session_store.save(model_path.name, params)
 ```
 
 ---
@@ -274,7 +261,7 @@ main_menu.py
 | `flux2_generator.py` | Flux2Generator с embed_cache | model_cache.get() |
 | `krea_generator.py` | KreaGenerator с park/restore | model_cache.get() |
 | `session_store.py` | Сохранение параметров сессии | main_menu.py |
-| `model_detector.py` | detect_model_type (для session) | main_menu.py |
+| `model_variant.py` | repo_for (часть ключа кэша) | main_menu.py |
 | `config_defaults.py` | resolve() (session > config > preset) | main_menu.py |
 
 ---
@@ -286,9 +273,8 @@ main_menu.py
 k = key_for(model_path, repo)
 if k in _CACHE:
     gen = _CACHE[k]
-    gen.ensure_on_gpu()          # restore из RAM если parked
-    _ORDER.remove(k)
-    _ORDER.append(k)             # LRU update
+    gen.ensure_on_gpu()
+    _ORDER.remove(k); _ORDER.append(k)
     return gen
 # кэш-мисс: evict_all() + создать новый
 ```
@@ -299,21 +285,23 @@ if self._pipe is None:
     self._pipe = self._build_pipeline()
     self._parked = False
 elif self._parked:
-    restore_devices(self._pipe.transformer)  # из RAM
+    restore_devices(self._pipe.transformer)
     self._pipe.vae.to(self._device_1)
     self._parked = False
-    info("Transformer+VAE: RAM -> GPU")
 return self._pipe
 ```
 
 ### 3. Embed cache (Flux2)
 ```python
-def _get_embeds(self, pipe, prompt):
-    hit = self._embed_cache.get(prompt)
-    if hit is not None:
-        return hit  # кэш-хит
-    # ... кодируем и сохраняем
+key = (prompt, self._max_seq)
+hit = self._embed_cache.get(key)
+if hit is not None:
+    return hit
+# ... кодируем и сохраняем; при len >= 16 — clear()
 ```
+
+### 4. Web UI
+`ui_simple.py` не использует `model_cache` — у него собственный однослотовый кэш `_GEN` (`_get_gen` / `_drop_gen`) и настройки конфига только в памяти (на диск конфиги/сессия не пишутся, кроме автосоздания конфига модели через `auto_create_configs_for_folder` при его отсутствии).
 
 ---
 
@@ -333,7 +321,7 @@ main_menu.py::run_model_single()
   │
   └─ session_store.save(model_path.name, params)
       │
-      └─ .session_params.json {model_filename: {params, source}}
+      └─ .session_params.json {model_filename: {params}}
 ```
 
 **Кэш живёт** пока процесс не завершён. Между вызовами `generate()` модель не грузится заново.
