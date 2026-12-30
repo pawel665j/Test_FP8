@@ -496,7 +496,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
                 btn = gr.Button("🚀 Генерация", variant="primary", size="lg", scale=4)
                 unload = gr.Button("🧹 Выгрузить", scale=1)
                 cfg_pull = gr.Button("⤓ Из конфига", scale=1)
-                w8a8 = gr.Checkbox(value=True, label="W8A8", visible=False,
+                w8a8 = gr.Checkbox(value=True, label="W8A8", visible=True,
                                    scale=0, min_width=110, container=False)
             gr.HTML('<div class="s-head2">PNG INFO — перетащи изображение или вставь (Ctrl+V)</div>')
             with gr.Row():
