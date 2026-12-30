@@ -264,7 +264,7 @@ class _Tee(io.StringIO):
 
 
 # ── Генерация ─────────────────────────────────────────────────────────────────
-def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images):
+def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8):
     req, err = prepare_generation(model_name, prompt, folder, mtype)
     if err:
         yield _err(err); return
@@ -280,8 +280,14 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         prompt=prompt, negative_prompt=neg or "", width=w, height=h,
         num_steps=int(steps), guidance_scale=float(cfg_s), num_images=n, seed=sd)
 
+    # W8A8 применяется при СБОРКЕ пайплайна → нужен и в конфиге, и в ключе кэша.
+    # Для flux2 — None: он этот ключ не читает и не должен из-за него перезагружаться.
+    w8a8_eff = bool(w8a8) if mtype == "krea2" else None
+    if w8a8_eff is not None:
+        app_config.raw_config.setdefault("model", {})["w8a8"] = w8a8_eff
+
     cls = Flux2Generator if mtype == "flux2" else KreaGenerator
-    key = (mtype, str(model_path), str(cfg_path))
+    key = (mtype, str(model_path), str(cfg_path), w8a8_eff)
     st = dict(done=False, err=None, paths=[], seeds=[], pct=0.0, last="")
     buf = _Tee(st)
 
@@ -477,6 +483,8 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
                 btn = gr.Button("🚀 Генерация", variant="primary", size="lg", scale=4)
                 unload = gr.Button("🧹 Выгрузить", scale=1)
                 cfg_pull = gr.Button("⤓ Из конфига", scale=1)
+                w8a8 = gr.Checkbox(value=True, label="W8A8", visible=False,
+                                   scale=0, min_width=110, container=False)
             gr.HTML('<div class="s-head2">PNG INFO — перетащи изображение или вставь (Ctrl+V)</div>')
             with gr.Row():
                 png_in = gr.Image(label="Изображение", type="filepath",
@@ -507,11 +515,11 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
         return gr.update(choices=names, value=(names or [None])[0]), msg
 
     def on_type(mt, f):
-        """FLUX2↔KREA2: только список моделей и видимость негатива.
-        Шаги/CFG подстроит on_model — он сработает от смены значения дропдауна."""
+        """FLUX2↔KREA2: только список моделей и видимость негатива/W8A8."""
         names, msg = list_models(f, mt)
         return (gr.update(choices=names, value=(names or [None])[0]), msg,
-                gr.update(visible=NEG_VISIBLE.get(mt, False)))
+                gr.update(visible=NEG_VISIBLE.get(mt, False)),
+                gr.update(visible=W8A8_VISIBLE.get(mt, False)))
 
     def on_model(name, mt, cur_steps, cur_cfg, mem, prev):
         """Смена чекпоинта: промпт/негатив/размер/seed/кадры НЕ трогаем.
@@ -580,7 +588,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
 
     refresh.click(on_folder, [folder, mtype], [model, status])
     folder.change(on_folder, [folder, mtype], [model, status])
-    mtype.change(on_type, [mtype, folder], [model, status, neg])
+    mtype.change(on_type, [mtype, folder], [model, status, neg, w8a8])
     model.change(on_model, [model, mtype, steps, cfg_s, tech_mem, prev_vk],
                  [status, steps, cfg_s, tech_mem, prev_vk])
     cfg_pull.click(pull_cfg, [model, mtype],
@@ -591,7 +599,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     reuse.click(lambda s: int(s) if s is not None and int(s) >= 0 else gr.update(),
                 [last_seed], [seed])
     btn.click(generate,
-              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images],
+              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8],
               [progress, image, gallery, info, last_seed, w, h, mp],
               concurrency_limit=1, concurrency_id="gpu")
     unload.click(lambda: (_drop_gen(),
@@ -600,6 +608,16 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     png_in.change(read_png, [png_in], [png_out, png_state])
     png_apply.click(apply_png, [png_state, mtype],
                     [prompt, neg, w, h, steps, cfg_s, seed, mp])
+
+    def on_w8a8(on, mt):
+        if mt != "krea2":
+            return gr.update()
+        return ("W8A8 ON — нативный FP8 GEMM. Применится при следующей генерации (перезагрузка модели)."
+                if on else
+                "W8A8 OFF — weight-only: медленно и жадно по VRAM. Следующая генерация перезагрузит модель.")
+
+    w8a8.change(on_w8a8, [w8a8, mtype], [status])
+
     demo.load(init, None, [folder, model, status])
 
 if __name__ == "__main__":
