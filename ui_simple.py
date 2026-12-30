@@ -95,7 +95,7 @@ try:
 except Exception:
     pass
 
-from config_defaults import PRESETS, variant
+from config_defaults import PRESETS, variant, default_max_seq
 from config_loader import load_config
 from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text,
                      normalize_generation_params, prepare_generation)
@@ -265,7 +265,7 @@ class _Tee(io.StringIO):
 
 
 # ── Генерация ─────────────────────────────────────────────────────────────────
-def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8):
+def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq):
     req, err = prepare_generation(model_name, prompt, folder, mtype)
     if err:
         yield _err(err); return
@@ -276,10 +276,14 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         yield _err(str(e)); return
     w, h, sd, n, note = norm["w"], norm["h"], norm["sd"], norm["n"], norm["note"]
 
+    ms = max(256, min(2240, int(max_seq)))   # страховка от API-вызовов мимо слайдера
+    note = (note + " · " if note else "") + f"max_seq={ms}"
+
     app_config = AppConfig(str(cfg_path), model_path=str(model_path))
     app_config.raw_config["generation"].update(
         prompt=prompt, negative_prompt=neg or "", width=w, height=h,
-        num_steps=int(steps), guidance_scale=float(cfg_s), num_images=n, seed=sd)
+        num_steps=int(steps), guidance_scale=float(cfg_s), num_images=n, seed=sd,
+        max_sequence_length=ms)
 
     # W8A8 применяется при СБОРКЕ пайплайна → нужен и в конфиге, и в ключе кэша.
     # Для flux2 — None: он этот ключ не читает и не должен из-за него перезагружаться.
@@ -288,6 +292,7 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         app_config.raw_config.setdefault("model", {})["w8a8"] = w8a8_eff
 
     cls = Flux2Generator if mtype == "flux2" else KreaGenerator
+    # max_seq НАМЕРЕННО не в ключе: смена лимита не требует перезагрузки весов.
     key = (mtype, str(model_path), str(cfg_path), w8a8_eff)
     st = dict(done=False, err=None, paths=[], seeds=[], pct=0.0, last="")
     buf = _Tee(st)
@@ -296,6 +301,10 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         try:
             with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
                 gen = _get_gen(key, cls, app_config)
+                # Горячий параметр: оба генератора читают self._max_seq при каждом
+                # encode_prompt. Новый инстанс уже получил ms из raw_config выше;
+                # закэшированный — правим на месте, без reload.
+                gen._max_seq = ms
                 st["paths"] = gen.generate(
                     prompt=prompt, negative_prompt=neg or "", width=w, height=h,
                     num_steps=int(steps), guidance_scale=float(cfg_s),
@@ -474,7 +483,10 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
             with gr.Row():
                 steps = gr.Slider(1, 100, 28, step=1, label="Steps")
                 num_images = gr.Slider(1, 8, 1, step=1, label="Кадры")
-            cfg_s = gr.Slider(0, 20, 3.5, step=0.1, label="CFG")
+            with gr.Row():
+                cfg_s = gr.Slider(0, 20, 3.5, step=0.1, label="CFG")
+                max_seq = gr.Slider(256, 2240, default_max_seq("flux2"), step=64,
+                                    label="Max Seq · токены TE")
             with gr.Row():
                 w = gr.Slider(512, 4096, 832, step=64, label="Ширина (×64)")
                 h = gr.Slider(512, 4096, 1216, step=64, label="Высота (×64)")
@@ -522,11 +534,12 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
                 gr.update(visible=NEG_VISIBLE.get(mt, False)),
                 gr.update(visible=W8A8_VISIBLE.get(mt, False)))
 
-    def on_model(name, mt, cur_steps, cur_cfg, mem, prev):
-        """Смена чекпоинта: промпт/негатив/размер/seed/кадры НЕ трогаем.
+    def on_model(name, mt, cur_steps, cur_cfg, mem, prev, cur_ms):
+        """Смена чекпоинта: промпт/негатив/размер/seed/кадры/max_seq НЕ трогаем.
         Шаги/CFG: сохраняем уходящему режиму, возвращаем новому.
         Приоритет для нового режима: память → конфиг → пресет."""
         u = gr.update
+        ms_tag = f"max_seq={int(cur_ms)} (UI)"
         if not name:
             return "—", u(), u(), mem, prev
         c = find_cfg(name, mt)
@@ -553,30 +566,30 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
             s_v, g_v = p["num_steps"], p["guidance_scale"]
             src = "пресет"
         if err:
-            st = f"ошибка конфига: {err} · режим {vk}"
+            st = f"ошибка конфига: {err} · режим {vk} · {ms_tag}"
         elif f:
-            st = (f"конфиг: {c.name} · max_seq={f['max_sequence_length']}"
-                  f" · режим {vk} · steps/CFG: {src}")
+            st = f"конфиг: {c.name} · режим {vk} · steps/CFG: {src} · {ms_tag}"
         else:
-            st = f"⚠ конфига нет — создастся при первой генерации · режим {vk} · steps/CFG: {src}"
+            st = f"⚠ конфига нет — создастся при первой генерации · режим {vk} · steps/CFG: {src} · {ms_tag}"
         return st, s_v, g_v, mem, vk
 
     def pull_cfg(name, mt):
-        """Явно подтянуть ВСЁ из конфига модели: промпт, негатив, размер, seed, кадры, шаги/CFG."""
+        """Явно подтянуть ВСЁ из конфига модели, включая max_sequence_length."""
         u = gr.update
         if not name:
-            return ("—",) + (u(),) * 9
+            return ("—",) + (u(),) * 10
         c = find_cfg(name, mt)
         if not c:
-            return ("⚠ конфига нет — создастся при первой генерации",) + (u(),) * 9
+            return ("⚠ конфига нет — создастся при первой генерации",) + (u(),) * 10
         try:
             f = generation_fields_from_config(c, mt, name)
         except Exception as e:
-            return (f"ошибка конфига: {e}",) + (u(),) * 9
+            return (f"ошибка конфига: {e}",) + (u(),) * 10
         seed_val = int(f["seed"]) if f["seed"] is not None else -1
+        ms = max(256, min(2240, int(f["max_sequence_length"])))
         return (f"загружено из {c.name}", f["prompt"], f["negative_prompt"], f["num_steps"],
                 f["guidance_scale"], f["width"], f["height"], seed_val,
-                f["num_images"], mp_text(f["width"], f["height"], mt))
+                f["num_images"], mp_text(f["width"], f["height"], mt), ms)
 
     def init():
         hist = load_history() or [str(ROOT / "models")]
@@ -590,17 +603,17 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     refresh.click(on_folder, [folder, mtype], [model, status])
     folder.change(on_folder, [folder, mtype], [model, status])
     mtype.change(on_type, [mtype, folder], [model, status, neg, w8a8])
-    model.change(on_model, [model, mtype, steps, cfg_s, tech_mem, prev_vk],
+    model.change(on_model, [model, mtype, steps, cfg_s, tech_mem, prev_vk, max_seq],
                  [status, steps, cfg_s, tech_mem, prev_vk])
     cfg_pull.click(pull_cfg, [model, mtype],
-                   [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp])
+                   [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp, max_seq])
     w.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     h.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
     dice.click(lambda: random.randint(0, 2**32 - 1), None, [seed])
     reuse.click(lambda s: int(s) if s is not None and int(s) >= 0 else gr.update(),
                 [last_seed], [seed])
     btn.click(generate,
-              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8],
+              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq],
               [progress, image, gallery, info, last_seed, w, h, mp],
               concurrency_limit=1, concurrency_id="gpu")
     unload.click(lambda: (_drop_gen(),
