@@ -100,6 +100,7 @@ from config_loader import load_config
 from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text,
                      normalize_generation_params, prepare_generation)
 NEG_VISIBLE = {"flux2": True, "krea2": False}
+W8A8_VISIBLE = {"flux2": False, "krea2": True}   # W8A8 только krea2; flux2 этот ключ не читает
 
 # ── Технические режимы: шаги/CFG живут отдельно для каждого ──────────────────
 # krea2_raw добавлен локально: config_defaults.variant склеивает raw и turbo
