@@ -95,9 +95,9 @@ try:
 except Exception:
     pass
 
-from config_defaults import PRESETS, variant, default_max_seq
+from config_defaults import MAX_MP, PRESETS, variant, default_max_seq
 from config_loader import load_config
-from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text,
+from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text, over_mp,
                      normalize_generation_params, prepare_generation)
 NEG_VISIBLE = {"flux2": True, "krea2": False}
 W8A8_VISIBLE = {"flux2": False, "krea2": True}   # W8A8 только krea2; flux2 этот ключ не читает
@@ -181,9 +181,7 @@ def info_html(model_name, mtype, w, h, steps, cfg_s, seeds, dt, cfg_name,
     return _card("ИНФО О ГЕНЕРАЦИИ",
                  note_h + rows
                  + f'<div class="s-t2">PROMPT</div><div class="s-pre">{html.escape(prompt)}</div>'
-                 + neg_h + f'<div class="s-t2">ФАЙЛЫ</div>{files}'
-                 + f'<details class="s-det"><summary>Лог</summary>'
-                   f'<pre class="s-log">{html.escape(tail(log))}</pre></details>')
+                 + neg_h + f'<div class="s-t2">ФАЙЛЫ</div>{files}')
 
 
 def _err(msg, log=""):
@@ -192,7 +190,7 @@ def _err(msg, log=""):
         body += f'<pre class="s-log">{html.escape(tail(log))}</pre>'
     return (progress_html(0, "Ошибка", "", "err"),
             gr.update(), gr.update(), _card("ERROR", body),
-            gr.update(), gr.update(), gr.update(), gr.update())
+            gr.update(), gr.update(), gr.update(), gr.update(), _log_html(log))
 
 
 # ── Кэш генератора (1 слот, как консоль: повтор без перезагрузки) ─────────────
@@ -265,8 +263,15 @@ class _Tee(io.StringIO):
 
 
 # ── Генерация ─────────────────────────────────────────────────────────────────
-def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq):
-    req, err = prepare_generation(model_name, prompt, folder, mtype)
+def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq, cfg_override=None):
+    cfg_finder = None
+    if cfg_override:
+        base_cfg = find_cfg(model_name, mtype)
+        cand = (Path(base_cfg).parent / cfg_override) if base_cfg else None
+        if cand is not None and cand.is_file():
+            def cfg_finder(_name, _mt, _cand=cand):
+                return _cand
+    req, err = prepare_generation(model_name, prompt, folder, mtype, cfg_finder=cfg_finder)
     if err:
         yield _err(err); return
     model_path, cfg_path = req["model_path"], req["cfg_path"]
@@ -320,7 +325,8 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
     t0 = time.time()
     yield (progress_html(0, "Запуск…", note, "run"),
            gr.update(), gr.update(), gr.update(), gr.update(),
-           gr.update(value=w), gr.update(value=h), mp_text(w, h, mtype))
+           gr.update(value=w), gr.update(value=h), mp_html(w, h, mtype),
+           _log_html("старт"))
     th = threading.Thread(target=work, daemon=True)
     th.start()
     while not st["done"]:
@@ -335,7 +341,7 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
         sub = f"{el:.0f}s · {_vram_line()}"
         if st["last"]:
             sub += f" · {st['last']}"
-        yield (progress_html(st["pct"], label, sub, "run"),) + (gr.update(),) * 7
+        yield (progress_html(st["pct"], label, sub, "run"),) + (gr.update(),) * 7 + (_log_html(tail(buf.getvalue(), 12)),)
     th.join()
     dt = time.time() - t0
     log = buf.getvalue()
@@ -354,7 +360,7 @@ def generate(mtype, folder, model_name, prompt, neg, w, h, steps, cfg_s, seed, n
     yield (progress_html(100, "Готово", f"{dt:.1f}s · {len(paths)} кадр(ов) · {_vram_line()}", "ok"),
            gr.update(value=paths[0]),
            gr.update(value=paths, visible=len(paths) > 1),
-           info, seeds[0], gr.update(), gr.update(), gr.update())
+           info, seeds[0], gr.update(), gr.update(), gr.update(), _log_html(log))
 
 
 # ── PNG info: читаем формат saves.py (чанк "parameters", A1111/Forge) ─────────
@@ -379,7 +385,7 @@ def apply_png(p, mtype):
     m = re.fullmatch(r"(\d+)\s*[x×]\s*(\d+)", p.get("Size", "") or "")
     if m:
         ww, hh = fit_size(int(m.group(1)), int(m.group(2)), mtype)
-        w, h, mpv = ww, hh, mp_text(ww, hh, mtype)
+        w, h, mpv = ww, hh, mp_html(ww, hh, mtype)
     steps = cfg = seed = u()
     try:
         if "Steps" in p:
@@ -402,146 +408,215 @@ def apply_png(p, mtype):
 # ── UI ────────────────────────────────────────────────────────────────────────
 CSS = """
 .gradio-container{max-width:100%!important;width:100%!important;margin:0 auto!important;
-  padding:6px 14px!important;
+  padding:6px 12px!important;background:#f1f0ea!important;
   font-family:"Segoe UI",system-ui,-apple-system,sans-serif!important}
-.gradio-container .block{padding:6px 8px!important;margin:0!important;border-radius:10px!important}
+.gradio-container .block{padding:6px 8px!important;margin:0!important;border-radius:9px!important}
 .gradio-container .column,.gradio-container .row{gap:8px!important}
 .gradio-container .form{gap:0!important;background:transparent!important;border:none!important}
 .gradio-container footer{display:none!important}
-.gradio-container button.primary{background:linear-gradient(135deg,#0891b2,#65a30d)!important;
-  color:#fff!important;border:none!important;font-weight:800!important}
-.s-head{font-weight:800;font-size:15px;letter-spacing:.06em;color:#0e7490;padding:2px 2px 6px}
-.s-head2{font-weight:800;font-size:12px;letter-spacing:.1em;color:#57534e;
-  padding:8px 2px 2px;border-top:1px solid #e7e2d9;margin-top:6px}
-.s-card{background:#fff;border:1px solid #e7e2d9;border-radius:10px;padding:10px 12px;color:#1c1917}
-.s-t{font-size:11px;font-weight:800;letter-spacing:.14em;color:#0e7490;margin-bottom:6px}
-.s-t2{font-size:10.5px;font-weight:800;letter-spacing:.12em;color:#78716c;margin:8px 0 3px}
-.s-bar{height:12px;border-radius:6px;background:#eceae3;border:1px solid #e7e2d9;overflow:hidden}
-.s-fill{height:100%;transition:width .4s ease}
-.s-fill.idle{background:#d6d0c4}
-.s-fill.run{background:linear-gradient(90deg,#0891b2,#65a30d)}
-.s-fill.ok{background:#16a34a}
-.s-fill.err{background:#dc2626}
-.s-row{display:flex;justify-content:space-between;font-size:13px;margin-top:5px;color:#1c1917}
-.s-dim{color:#78716c;font-size:12px;margin-top:3px;word-break:break-word}
-.s-kv{display:flex;justify-content:space-between;gap:10px;font-size:13px;
-  padding:3px 0;border-top:1px dashed #eceae3}
-.s-kv span{color:#57534e}
-.s-kv b{color:#1c1917;text-align:right;word-break:break-all}
-.s-pre{font-size:12.5px;background:#faf9f6;border:1px solid #eceae3;border-radius:8px;
-  padding:6px 8px;white-space:pre-wrap;word-break:break-word;max-height:80px;overflow:auto;color:#1c1917}
-.s-mono{font-family:"Cascadia Code",Consolas,monospace;font-size:11.5px;color:#44403c;word-break:break-all}
-.s-note{font-size:12px;color:#92400e;background:#fffbeb;border:1px solid #fde68a;
-  border-radius:8px;padding:4px 8px;margin-bottom:6px}
-.s-log{font-family:"Cascadia Code",Consolas,monospace;font-size:11.5px;background:#faf9f6;
-  border:1px solid #eceae3;border-radius:8px;padding:6px 8px;max-height:140px;overflow:auto;
-  white-space:pre-wrap;word-break:break-word;margin:4px 0 0;color:#292524}
-.s-det summary{cursor:pointer;color:#0e7490;font-size:12px;font-weight:700;padding:4px 0}
-.s-info{max-height:260px;overflow:auto}
-.s-status .wrap,.s-status input{min-height:32px!important;font-size:12.5px!important}
+.gradio-container button.primary{background:#17827f!important;color:#fff!important;border:none!important;font-weight:800!important}
+.gradio-container button.primary:hover{background:#106b69!important}
+.gradio-container .s-top{align-items:center!important;background:#fffefb;border:1px solid #e0dbd0;border-radius:9px;padding:5px 8px!important}
+.gradio-container .s-top .block,.gradio-container .s-top .form{background:transparent!important;border:none!important;box-shadow:none!important;padding:0 2px!important}
+.gradio-container .s-top label>span{font-size:10px!important;color:#777065!important}
+.gradio-container .s-mini{min-width:38px!important;min-height:32px!important;padding:4px 8px!important;font-size:12px!important}
+.s-logo{font-weight:800;font-size:12px;letter-spacing:.05em;color:#17827f;padding:6px 4px;white-space:nowrap}
+.s-lbl{font-size:10px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#777065;padding:2px 2px 0}
+.gradio-container .s-status textarea{min-height:28px!important;height:28px!important;padding:4px 8px!important;
+  font-size:11.5px!important;color:#777065!important;background:#f7f5ef!important;border:1px solid #e8e3d9!important;
+  border-radius:7px!important;resize:none!important;box-shadow:none!important}
+.gradio-container .s-mp textarea{font-size:11px!important;color:#17827f!important;background:#f7f5ef!important;
+  border:1px solid #e0dbd0!important;min-height:28px!important;height:28px!important;padding:3px 6px!important;resize:none!important}
+.gradio-container .s-go{min-height:42px!important;font-size:15px!important}
+.gradio-container .s-presets{gap:5px!important}
+.gradio-container .s-presets button{background:#ffffff!important;border:1px solid #dcd6ca!important;box-shadow:none!important;min-height:42px!important;padding:4px 6px!important;line-height:1.3!important;white-space:pre-line!important;text-align:left!important;font-weight:500!important;font-size:9px!important;color:#777065!important;border-radius:6px!important}
+.gradio-container .s-presets button *{white-space:pre-line!important}
+.gradio-container .s-presets button::first-line{font-size:11.5px!important;font-weight:700!important;color:#272420!important}
+.gradio-container .s-presets button.primary{background:#dff0ee!important;border-color:#17827f!important;color:#0e5f5d!important;box-shadow:none!important}
+.gradio-container .s-presets button.primary::first-line{color:#0e5f5d!important}
+.gradio-container .s-presets button:hover{border-color:#17827f!important;background:#eaf4f3!important}
+.s-card{background:#fffefb;border:1px solid #e0dbd0;border-radius:9px;padding:8px 10px;color:#272420;font-size:12px}
+.s-card .s-t{font-size:9.5px;font-weight:800;letter-spacing:.08em;color:#777065;margin-bottom:5px;text-transform:uppercase}
+.s-bar{height:10px;border-radius:6px;background:#eae5dc;border:1px solid #e0dbd0;overflow:hidden}
+.s-fill{height:100%;transition:width .3s ease}
+.s-fill.idle{background:#dcd5c8}.s-fill.run{background:#17827f}.s-fill.ok{background:#2e8b57}.s-fill.err{background:#c0392b}
+.s-row{display:flex;justify-content:space-between;font-size:12px;margin-top:4px;color:#272420}
+.s-dim{color:#777065;font-size:11px;margin-top:2px;word-break:break-word}
+.s-kv{display:flex;justify-content:space-between;gap:10px;font-size:11.5px;padding:2px 0;border-top:1px dashed #ebe6dc}
+.s-kv span{color:#777065}.s-kv b{color:#272420;text-align:right;word-break:break-all;font-weight:600}
+.s-pre{font-size:11px;background:#f7f5ef;border:1px solid #ebe6dc;border-radius:7px;padding:5px 7px;white-space:pre-wrap;max-height:60px;overflow:auto;margin:4px 0 0;color:#272420}
+.s-mono{font-family:"Cascadia Code",Consolas,monospace;font-size:10.5px;color:#5e574c;word-break:break-all}
+.s-t2{font-size:9.5px;font-weight:800;letter-spacing:.08em;color:#777065;margin:6px 0 2px;text-transform:uppercase}
+.s-logbox{background:#f7f5ef;border:1px solid #e8e3d9;border-radius:9px;padding:7px 9px;min-height:72px}
+.s-logbox .s-lh{font-size:9.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#777065;margin-bottom:3px}
+.s-logbox pre{margin:0;font-family:"Cascadia Code",Consolas,monospace;font-size:10.5px;line-height:1.4;color:#5e574c;max-height:70px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.s-png{background:#f7f5ef;border:1px solid #e8e3d9;border-radius:9px;padding:6px 8px}
+.s-png .block{background:#fffefb!important}
+.gradio-container .s-mpwrap{justify-content:flex-end!important;min-width:150px!important}
+.gradio-container .s-mp{background:transparent!important;border:none!important;padding:0!important;min-width:0!important}
+.s-mpn{display:inline-block;font-family:"Cascadia Code",Consolas,monospace;font-size:11px;color:#17827f;white-space:nowrap;padding:2px 6px;border:1px solid #dcd6ca;border-radius:6px;background:#f7f5ef;margin-top:24px}
+.s-mpn.bad{color:#c0392b;border-color:#e3b5ae;background:#fbeeec}
+.s-png .s-lh{font-size:9.5px;font-weight:800;letter-spacing:.07em;text-transform:uppercase;color:#777065;margin-bottom:3px}
+.gradio-container{--color-accent:#17827f!important;--color-accent-soft:#dff0ee!important;--slider-color:#17827f!important;
+  --button-primary-background-fill:#17827f!important;--button-primary-background-fill-hover:#106b69!important;
+  --button-primary-text-color:#ffffff!important;--checkbox-background-color-selected:#17827f!important;
+  --checkbox-border-color-selected:#17827f!important;--input-background-fill:#f7f5ef!important;
+  --block-background-fill:#fffefb!important;--body-background-fill:#f1f0ea!important;
+  --block-border-color:#e0dbd0!important;--border-color-primary:#e0dbd0!important;
+  --block-label-text-color:#777065!important;--body-text-color:#272420!important;--body-text-color-subdued:#777065!important;
+  --neutral-100:#f7f5ef!important;--neutral-200:#ebe6dc!important;--neutral-300:#dcd6ca!important}
+input[type=range]{accent-color:#17827f!important}
+input[type=checkbox],input[type=radio]{accent-color:#17827f!important}
+.gradio-container a{color:#17827f!important}
 """
 
-theme = gr.themes.Base(primary_hue="cyan", neutral_hue="stone").set(
-    body_background_fill="#f6f5f1", body_background_fill_dark="#f6f5f1",
-    body_text_color="#1c1917", body_text_color_dark="#1c1917",
-    body_text_color_subdued="#57534e", body_text_color_subdued_dark="#57534e",
-    block_background_fill="#ffffff", block_background_fill_dark="#ffffff",
-    block_border_color="#e7e2d9", block_border_color_dark="#e7e2d9",
-    block_label_background_fill="#ffffff", block_label_background_fill_dark="#ffffff",
-    block_label_text_color="#57534e", block_label_text_color_dark="#57534e",
-    border_color_primary="#e7e2d9", border_color_primary_dark="#e7e2d9",
-    input_background_fill="#faf9f6", input_background_fill_dark="#faf9f6",
-    input_border_color="#d6d0c4", input_border_color_dark="#d6d0c4",
-    button_primary_background_fill="linear-gradient(135deg,#0891b2,#65a30d)",
-    button_primary_background_fill_dark="linear-gradient(135deg,#0891b2,#65a30d)",
+ACCENT_HUE = gr.themes.Color(c50="#eaf4f3", c100="#d5eae8", c200="#afd8d4", c300="#84c0bb",
+                             c400="#4fa6a0", c500="#17827f", c600="#126d6b", c700="#0e5f5d",
+                             c800="#0c4f4e", c900="#093f3e", c950="#062c2b")
+theme = gr.themes.Base(primary_hue=ACCENT_HUE, neutral_hue="stone").set(
+    body_background_fill="#f1f0ea", body_background_fill_dark="#f1f0ea",
+    body_text_color="#272420", body_text_color_dark="#272420",
+    body_text_color_subdued="#777065", body_text_color_subdued_dark="#777065",
+    block_background_fill="#fffefb", block_background_fill_dark="#fffefb",
+    block_border_color="#e0dbd0", block_border_color_dark="#e0dbd0",
+    block_label_background_fill="#fffefb", block_label_background_fill_dark="#fffefb",
+    block_label_text_color="#777065", block_label_text_color_dark="#777065",
+    border_color_primary="#e0dbd0", border_color_primary_dark="#e0dbd0",
+    input_background_fill="#f7f5ef", input_background_fill_dark="#f7f5ef",
+    input_border_color="#dcd6ca", input_border_color_dark="#dcd6ca",
+    button_primary_background_fill="#17827f", button_primary_background_fill_dark="#17827f",
     button_primary_text_color="#ffffff", button_primary_text_color_dark="#ffffff",
-    button_secondary_background_fill="#ffffff", button_secondary_background_fill_dark="#ffffff",
-    button_secondary_text_color="#1c1917", button_secondary_text_color_dark="#1c1917",
-    button_secondary_border_color="#d6d0c4", button_secondary_border_color_dark="#d6d0c4",
+    button_secondary_background_fill="#fffefb", button_secondary_background_fill_dark="#fffefb",
+    button_secondary_text_color="#272420", button_secondary_text_color_dark="#272420",
+    button_secondary_border_color="#dcd6ca", button_secondary_border_color_dark="#dcd6ca",
+    color_accent="#17827f", color_accent_soft="#dff0ee", slider_color="#17827f",
+    checkbox_background_color_selected="#17827f", checkbox_border_color_selected="#17827f",
+    radio_circle="#17827f", loader_color="#17827f",
     block_padding="8px 10px", layout_gap="8px", form_gap_width="0px")
 
+
+
+def mp_html(w, h, mtype=None) -> str:
+    w, h = int(w), int(h)
+    mp = w * h / 1e6
+    if over_mp(w, h):
+        return f'<span class="s-mpn bad">⛔ {mp:.2f} Мп · лимит {MAX_MP:.2f}</span>'
+    return f'<span class="s-mpn">✓ {mp:.2f} / {MAX_MP:.2f} Мп</span>'
+
+
+def _log_html(log: str) -> str:
+    text = tail(log) if log else "появится после запуска"
+    return ('<div class="s-logbox"><div class="s-lh">Лог · смотрим, когда что-то не так</div>'
+            f'<pre>{html.escape(text)}</pre></div>')
+
+
+def configs_for(model_name: str, mtype: str):
+    """Список json-конфигов рядом с найденным конфигом модели (первым — найденный)."""
+    try:
+        if not model_name:
+            return []
+        c = find_cfg(model_name, mtype)
+        if not c:
+            return []
+        d = Path(c).parent
+        stem = Path(model_name).stem
+        found = Path(c).name
+        names = sorted(p.name for p in d.glob("*.json") if p.name.startswith(stem) and p.name != found)
+        return [found] + names
+    except Exception:
+        return []
+
+
 with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
-    gr.HTML('<div class="s-head">FP8 SIMPLE · FLUX2 / KREA2 · Blackwell sm_120</div>')
-    with gr.Row():
+    with gr.Row(elem_classes=["s-top"]):
+        gr.HTML('<div class="s-logo">FP8 Simple</div>')
         mtype = gr.Radio([("FLUX2", "flux2"), ("KREA2", "krea2")], value="flux2",
-                         label="Модель", container=False, scale=0, min_width=210)
-        folder = gr.Dropdown([], label="Папка моделей (.model_history.json)",
-                             scale=2, allow_custom_value=True)
-        model = gr.Dropdown([], label="Чекпоинт", scale=3)
-        refresh = gr.Button("🔄", scale=0, min_width=52)
-    status = gr.Textbox(value="", label=None, interactive=False, lines=1,
-                        max_lines=1, elem_classes=["s-status"])
+                         show_label=False, container=False, scale=0, min_width=130)
+        folder = gr.Dropdown([], label="Папка", scale=2, min_width=150, allow_custom_value=True)
+        model = gr.Dropdown([], label="Чекпоинт", scale=3, min_width=200)
+        cfgsel = gr.Dropdown([], label="Конфиг", scale=2, min_width=170, allow_custom_value=True)
+        w8a8 = gr.Checkbox(value=True, label="W8A8", visible=False, scale=0, min_width=70, container=False)
+        max_seq = gr.Slider(256, 2240, default_max_seq("flux2"), step=64, label="Max Seq",
+                            scale=2, min_width=150)
+        refresh = gr.Button("↻", scale=0, min_width=40, elem_classes=["s-mini"])
+        cfg_pull = gr.Button("⤓ Из конфига", scale=0, min_width=110, elem_classes=["s-mini"])
+    status = gr.Textbox(value="", show_label=False, interactive=False, lines=1, max_lines=1,
+                        container=False, elem_classes=["s-status"])
 
     with gr.Row():
-        with gr.Column(scale=1):
+        with gr.Column(scale=1, min_width=390):
             prompt = gr.Textbox(label="Промпт", lines=4, placeholder="Опиши сцену…")
             neg = gr.Textbox(label="Негативный промпт", lines=2, visible=True)
-            with gr.Row():
-                seed = gr.Number(value=-1, label="Seed (-1 = random)", precision=0, scale=4)
-                dice = gr.Button("🎲", scale=0, min_width=50)
-                reuse = gr.Button("♻️", scale=0, min_width=50)
-            with gr.Row():
-                steps = gr.Slider(1, 100, 28, step=1, label="Steps")
-                num_images = gr.Slider(1, 8, 1, step=1, label="Кадры")
-            with gr.Row():
-                cfg_s = gr.Slider(0, 20, 3.5, step=0.1, label="CFG")
-                max_seq = gr.Slider(256, 2240, default_max_seq("flux2"), step=64,
-                                    label="Max Seq · токены TE")
+            gr.HTML('<div class="s-lbl">Размер кадра</div>')
+            with gr.Row(elem_classes=["s-presets"]):
+                p34 = gr.Button("3:4\n832×1216", size="sm", scale=1, variant="primary", elem_classes=["s-chip"])
+                p11 = gr.Button("1:1\n1024×1024", size="sm", scale=1, variant="secondary", elem_classes=["s-chip"])
+                p169 = gr.Button("16:9\n1344×768", size="sm", scale=1, variant="secondary", elem_classes=["s-chip"])
+                p916 = gr.Button("9:16\n768×1344", size="sm", scale=1, variant="secondary", elem_classes=["s-chip"])
             with gr.Row():
                 w = gr.Slider(512, 4096, 832, step=64, label="Ширина (×64)")
                 h = gr.Slider(512, 4096, 1216, step=64, label="Высота (×64)")
-                mp = gr.Textbox(value=mp_text(832, 1216, "flux2"), label="Мп",
-                                interactive=False, lines=1, max_lines=1, scale=1)
+                with gr.Column(scale=0, min_width=150, elem_classes=["s-mpwrap"]):
+                    mp = gr.HTML(mp_html(832, 1216, "flux2"), elem_classes=["s-mp"])
             with gr.Row():
-                btn = gr.Button("🚀 Генерация", variant="primary", size="lg", scale=4)
-                unload = gr.Button("🧹 Выгрузить", scale=1)
-                cfg_pull = gr.Button("⤓ Из конфига", scale=1)
-                w8a8 = gr.Checkbox(value=True, label="W8A8", visible=True,
-                                   scale=0, min_width=110, container=False)
-            gr.HTML('<div class="s-head2">PNG INFO — перетащи изображение или вставь (Ctrl+V)</div>')
+                steps = gr.Slider(1, 100, 28, step=1, label="Steps")
+                cfg_s = gr.Slider(0, 20, 3.5, step=0.1, label="CFG")
+            with gr.Row():
+                num_images = gr.Slider(1, 8, 1, step=1, label="Кадры", scale=2)
+                seed = gr.Number(value=-1, label="Seed (−1 = случайный)", precision=0, scale=3)
+                dice = gr.Button("🎲", scale=0, min_width=40, elem_classes=["s-mini"])
+                reuse = gr.Button("♻️", scale=0, min_width=40, elem_classes=["s-mini"])
+            with gr.Row():
+                btn = gr.Button("Сгенерировать", variant="primary", size="lg", scale=4, elem_classes=["s-go"])
+                unload = gr.Button("Выгрузить", scale=1)
+        with gr.Column(scale=1, min_width=390):
+            progress = gr.HTML(progress_html())
+            image = gr.Image(label="Результат", type="filepath", height=440, show_download_button=True)
+            gallery = gr.Gallery(label="Все кадры", visible=False, columns=4, height=100, object_fit="cover")
+            with gr.Accordion("Параметры генерации", open=True):
+                info = gr.HTML(_card("ИНФО О ГЕНЕРАЦИИ",
+                                     '<div class="s-dim">Параметры появятся после первого запуска.</div>'),
+                               elem_classes=["s-info"])
+
+    with gr.Row():
+        with gr.Column(scale=3, elem_classes=["s-png"]):
+            gr.HTML('<div class="s-lh">PNG INFO · редко · подтянуть параметры из файла</div>')
             with gr.Row():
                 png_in = gr.Image(label="Изображение", type="filepath",
-                                  sources=["upload", "clipboard"], height=200, scale=1)
-                with gr.Column(scale=1):
-                    png_out = gr.Textbox(label="Метаданные (parameters)", lines=6,
+                                  sources=["upload", "clipboard"], height=150, scale=1)
+                with gr.Column(scale=2):
+                    png_out = gr.Textbox(label="Метаданные (parameters)", lines=2,
                                          interactive=False, show_copy_button=True)
-                    png_apply = gr.Button("⤴️ В поля генерации", size="sm")
-        with gr.Column(scale=1):
-            progress = gr.HTML(progress_html())
-            image = gr.Image(label="Результат", type="filepath", height=380,
-                             show_download_button=True)
-            gallery = gr.Gallery(label="Все кадры", visible=False, columns=4,
-                                 height=100, object_fit="cover")
-            info = gr.HTML(_card("ИНФО О ГЕНЕРАЦИИ",
-                                 '<div class="s-dim">Параметры появятся после первого запуска.</div>'),
-                           elem_classes=["s-info"])
-
-
+                    png_apply = gr.Button("⤴ В поля генерации", size="sm")
+        with gr.Column(scale=2):
+            log_html = gr.HTML(_log_html(""))
 
     last_seed = gr.State(-1)
     png_state = gr.State(None)
-    tech_mem = gr.State({})     # {variant_key: (steps, cfg)} — память режимов
-    prev_vk = gr.State(None)    # режим, чьи шаги/CFG сейчас в UI
+    tech_mem = gr.State({})
+    prev_vk = gr.State(None)
 
     def on_folder(f, mt):
         names, msg = list_models(f, mt)
-        return gr.update(choices=names, value=(names or [None])[0]), msg
+        first = (names or [None])[0]
+        cfgs = configs_for(first, mt)
+        return (gr.update(choices=names, value=first), msg,
+                gr.update(choices=cfgs, value=(cfgs[0] if cfgs else None)))
 
     def on_type(mt, f):
-        """FLUX2↔KREA2: только список моделей и видимость негатива/W8A8."""
         names, msg = list_models(f, mt)
-        return (gr.update(choices=names, value=(names or [None])[0]), msg,
+        first = (names or [None])[0]
+        cfgs = configs_for(first, mt)
+        return (gr.update(choices=names, value=first), msg,
                 gr.update(visible=NEG_VISIBLE.get(mt, False)),
-                gr.update(visible=W8A8_VISIBLE.get(mt, False)))
+                gr.update(visible=W8A8_VISIBLE.get(mt, False)),
+                gr.update(choices=cfgs, value=(cfgs[0] if cfgs else None)))
 
     def on_model(name, mt, cur_steps, cur_cfg, mem, prev, cur_ms):
-        """Смена чекпоинта: промпт/негатив/размер/seed/кадры/max_seq НЕ трогаем.
-        Шаги/CFG: сохраняем уходящему режиму, возвращаем новому.
-        Приоритет для нового режима: память → конфиг → пресет."""
         u = gr.update
         ms_tag = f"max_seq={int(cur_ms)} (UI)"
         if not name:
-            return "—", u(), u(), mem, prev
+            return "—", u(), u(), mem, prev, u()
         c = find_cfg(name, mt)
         explicit = f = None
         err = None
@@ -554,7 +629,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
         vk = variant_key(mt, name, explicit)
         mem = dict(mem or {})
         if prev:
-            mem[prev] = (int(cur_steps), float(cur_cfg))   # уходим — запоминаем свои
+            mem[prev] = (int(cur_steps), float(cur_cfg))
         if vk in mem:
             s_v, g_v = mem[vk]
             src = "память"
@@ -571,10 +646,10 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
             st = f"конфиг: {c.name} · режим {vk} · steps/CFG: {src} · {ms_tag}"
         else:
             st = f"⚠ конфига нет — создастся при первой генерации · режим {vk} · steps/CFG: {src} · {ms_tag}"
-        return st, s_v, g_v, mem, vk
+        cfgs = configs_for(name, mt)
+        return st, s_v, g_v, mem, vk, u(choices=cfgs, value=(cfgs[0] if cfgs else None))
 
     def pull_cfg(name, mt):
-        """Явно подтянуть ВСЁ из конфига модели, включая max_sequence_length."""
         u = gr.update
         if not name:
             return ("—",) + (u(),) * 10
@@ -589,7 +664,11 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
         ms = max(256, min(2240, int(f["max_sequence_length"])))
         return (f"загружено из {c.name}", f["prompt"], f["negative_prompt"], f["num_steps"],
                 f["guidance_scale"], f["width"], f["height"], seed_val,
-                f["num_images"], mp_text(f["width"], f["height"], mt), ms)
+                f["num_images"], mp_html(f["width"], f["height"], mt), ms)
+
+    def set_preset(idx, pw, ph, mt):
+        vs = [gr.update(variant=("primary" if i == idx else "secondary")) for i in range(4)]
+        return (pw, ph, mp_html(pw, ph, mt)) + tuple(vs)
 
     def init():
         hist = load_history() or [str(ROOT / "models")]
@@ -597,24 +676,32 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
             hist.insert(0, FOLDER_OVERRIDE)
         first = FOLDER_OVERRIDE or hist[0]
         names, msg = list_models(first, "flux2")
+        m0 = (names or [None])[0]
+        cfgs = configs_for(m0, "flux2")
         return (gr.update(choices=hist, value=first),
-                gr.update(choices=names, value=(names or [None])[0]), msg)
+                gr.update(choices=names, value=m0), msg,
+                gr.update(choices=cfgs, value=(cfgs[0] if cfgs else None)))
 
-    refresh.click(on_folder, [folder, mtype], [model, status])
-    folder.change(on_folder, [folder, mtype], [model, status])
-    mtype.change(on_type, [mtype, folder], [model, status, neg, w8a8])
+    refresh.click(on_folder, [folder, mtype], [model, status, cfgsel])
+    folder.change(on_folder, [folder, mtype], [model, status, cfgsel])
+    mtype.change(on_type, [mtype, folder], [model, status, neg, w8a8, cfgsel])
     model.change(on_model, [model, mtype, steps, cfg_s, tech_mem, prev_vk, max_seq],
-                 [status, steps, cfg_s, tech_mem, prev_vk])
+                 [status, steps, cfg_s, tech_mem, prev_vk, cfgsel])
     cfg_pull.click(pull_cfg, [model, mtype],
                    [status, prompt, neg, steps, cfg_s, w, h, seed, num_images, mp, max_seq])
-    w.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
-    h.change(lambda ww, hh, mt: mp_text(ww, hh, mt), [w, h, mtype], [mp])
-    dice.click(lambda: random.randint(0, 2**32 - 1), None, [seed])
+    preset_out = [w, h, mp, p34, p11, p169, p916]
+    p34.click(lambda mt: set_preset(0, 832, 1216, mt), [mtype], preset_out)
+    p11.click(lambda mt: set_preset(1, 1024, 1024, mt), [mtype], preset_out)
+    p169.click(lambda mt: set_preset(2, 1344, 768, mt), [mtype], preset_out)
+    p916.click(lambda mt: set_preset(3, 768, 1344, mt), [mtype], preset_out)
+    w.change(lambda ww, hh, mt: mp_html(ww, hh, mt), [w, h, mtype], [mp])
+    h.change(lambda ww, hh, mt: mp_html(ww, hh, mt), [w, h, mtype], [mp])
+    dice.click(lambda: -1, None, [seed])
     reuse.click(lambda s: int(s) if s is not None and int(s) >= 0 else gr.update(),
                 [last_seed], [seed])
     btn.click(generate,
-              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq],
-              [progress, image, gallery, info, last_seed, w, h, mp],
+              [mtype, folder, model, prompt, neg, w, h, steps, cfg_s, seed, num_images, w8a8, max_seq, cfgsel],
+              [progress, image, gallery, info, last_seed, w, h, mp, log_html],
               concurrency_limit=1, concurrency_id="gpu")
     unload.click(lambda: (_drop_gen(),
                           progress_html(0, "Модель выгружена", "VRAM освобождена", "idle"))[1],
@@ -632,7 +719,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
 
     w8a8.change(on_w8a8, [w8a8, mtype], [status])
 
-    demo.load(init, None, [folder, model, status])
+    demo.load(init, None, [folder, model, status, cfgsel])
 
 if __name__ == "__main__":
     demo.queue(default_concurrency_limit=1).launch(
