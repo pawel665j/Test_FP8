@@ -1,21 +1,21 @@
 {
-  "timestamp": "2026-12-30T00:20:32",
+  "timestamp": "2026-12-30T00:55:13",
   "python": "3.12.9",
   "total": 14,
   "passed": 14,
   "failed": 0,
-  "duration_s": 3.33,
+  "duration_s": 3.45,
   "tests": [
     {
       "name": "test_config_loader_io_and_duplicates",
       "status": "passed",
-      "ms": 14.3,
+      "ms": 15.4,
       "error": null
     },
     {
       "name": "test_config_defaults_variants_and_presets",
       "status": "passed",
-      "ms": 18.8,
+      "ms": 16.9,
       "error": null
     },
     {
@@ -33,49 +33,49 @@
     {
       "name": "test_make_config_and_apply_defaults",
       "status": "passed",
-      "ms": 0.1,
+      "ms": 0.6,
       "error": null
     },
     {
       "name": "test_normalize_configs_creates_and_normalizes",
       "status": "passed",
-      "ms": 3080.9,
+      "ms": 3103.2,
       "error": null
     },
     {
       "name": "test_ui_core_size_and_config_lookup",
       "status": "passed",
-      "ms": 7.8,
+      "ms": 7.5,
       "error": null
     },
     {
       "name": "test_ui_core_prepare_and_normalize",
       "status": "passed",
-      "ms": 6.4,
+      "ms": 6.6,
       "error": null
     },
     {
       "name": "test_model_variant_infer_and_repo",
       "status": "passed",
-      "ms": 4.1,
+      "ms": 4.4,
       "error": null
     },
     {
       "name": "test_model_cache_get_hit_evict",
       "status": "passed",
-      "ms": 103.6,
+      "ms": 204.4,
       "error": null
     },
     {
       "name": "test_image_saver_and_png_info_roundtrip",
       "status": "passed",
-      "ms": 79.9,
+      "ms": 81.3,
       "error": null
     },
     {
       "name": "test_session_store_roundtrip",
       "status": "passed",
-      "ms": 6.2,
+      "ms": 5.7,
       "error": null
     },
     {

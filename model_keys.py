@@ -108,11 +108,9 @@ def detect_model_format(model_path, force_fp32: bool = False) -> tuple:
         return "float32", f"forced float32 ({size_gb:.1f}GB)", size_gb
     
     try:
-        # Локальный read_header — без импорта из model_probe
-        with model_path.open("rb") as f:
-            (n,) = struct.unpack("<Q", f.read(8))
-            hdr = json.loads(f.read(n))
-        
+        from model_probe import read_header
+        hdr = read_header(model_path)
+
         # Считаем dtype тензоров
         dtype_counts: dict = {}
         for key, val in hdr.items():
@@ -301,14 +299,9 @@ def detect_sdxl_from_weights(model_path) -> bool:
         True если это SDXL
     """
     try:
-        import json
-        import struct
-        
+        from model_probe import read_header
         model_path = Path(model_path)
-        with model_path.open("rb") as f:
-            (n,) = struct.unpack("<Q", f.read(8))
-            hdr = json.loads(f.read(n))
-        
+        hdr = read_header(model_path)
         keys = hdr.keys()
         # SDXL: up_blocks + conditioner embedders
         has_up_blocks = any(k.startswith("model.diffusion_model.up_blocks.") for k in keys)

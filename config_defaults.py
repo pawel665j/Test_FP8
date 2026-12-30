@@ -8,16 +8,15 @@ from config_loader import CONFIGS_DIR, is_converted
 from paths import OUTPUT_DIR
 CONVERTED_SUBDIR = "_converted"
 MAX_MP = 3.63   # общий лимит Web-UI по мегапикселям (для всех моделей)
-DEFAULT_MAX_SEQ_FLUX2 = 2048
-DEFAULT_MAX_SEQ_KREA2 = 512   # native Krea2Pipeline limit; 2048 даёт +11.6s на TE
-DEFAULT_KREA_W8A8 = True
+DEFAULT_MAX_SEQ = 2048                 # единый дефолт для всех моделей
+_MAX_SEQ_BY_MODEL: dict[str, int] = {} # пусто = нет исключений; нужен override — впиши сюда
 
-_MAX_SEQ_BY_MODEL = {"flux2": DEFAULT_MAX_SEQ_FLUX2, "krea2": DEFAULT_MAX_SEQ_KREA2}
-
+# алиасы для совместимости со старыми импортами
+DEFAULT_MAX_SEQ_FLUX2 = DEFAULT_MAX_SEQ
+DEFAULT_MAX_SEQ_KREA2 = DEFAULT_MAX_SEQ
 
 def default_max_seq(model_type: str) -> int:
-    """Единый дефолт max_sequence_length по типу модели."""
-    return _MAX_SEQ_BY_MODEL.get(model_type, DEFAULT_MAX_SEQ_FLUX2)
+    return _MAX_SEQ_BY_MODEL.get(model_type, DEFAULT_MAX_SEQ)
 
 
 def get_krea_w8a8(cfg: dict | None) -> bool:

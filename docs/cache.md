@@ -186,7 +186,7 @@ def park_to_ram(self):
 
 **Зачем:** экономить VRAM на 16GB картах — Transformer и VAE переезжают в RAM, TE остаётся на GPU1. Следующий `ensure_on_gpu()` вернёт их на исходные устройства (`restore_devices` по `_k2_device`, VAE — на GPU1).
 
-> В автоматическом коде (`model_cache`, `main_menu`) `park_to_ram()` сейчас не вызывается — только вручную/прикладным кодом.
+> `model_cache.get()` теперь вызывает `park_to_ram()` для Krea2 при LRU-вытеснении и восстанавливает слот через `ensure_on_gpu()` при повторном выборе модели; генераторы без `park_to_ram()` (Flux2) выгружаются через `unload()`.
 
 ---
 

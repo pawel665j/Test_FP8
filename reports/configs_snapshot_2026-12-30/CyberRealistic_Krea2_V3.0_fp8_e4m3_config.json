@@ -1,0 +1,46 @@
+{
+  "_comment": "krea2 / krea2 — авто-конфиг",
+  "devices": {
+    "generation": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\test\\models\\checkpoints",
+    "model_filename": "CyberRealistic_Krea2_V3.0_fp8_e4m3.safetensors",
+    "torch_dtype": "bfloat16",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false,
+    "model_type": "krea2",
+    "w8a8": true
+  },
+  "generation": {
+    "prompt": "A cinematic head-and-shoulders portrait, soft diffused daylight, neutral background, 85mm lens, natural skin texture.",
+    "negative_prompt": "",
+    "width": 1024,
+    "height": 1024,
+    "num_steps": 8,
+    "guidance_scale": 0.0,
+    "num_images": 1,
+    "seed": null,
+    "max_sequence_length": 2048
+  },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_dynamic_shifting": true,
+    "_note": "informational only"
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": true,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": false,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": ""
+}

@@ -115,13 +115,7 @@ def detect_quantization(model_path) -> Optional[str]:
     """
     model_path = Path(model_path)
     try:
-        import json
-        import struct
-        
-        with model_path.open("rb") as f:
-            (n,) = struct.unpack("<Q", f.read(8))
-            hdr = json.loads(f.read(n))
-        
+        hdr = read_header(model_path)
         return detect_quant_from_header(hdr)
     except Exception:
         return None

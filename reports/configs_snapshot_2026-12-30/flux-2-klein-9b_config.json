@@ -1,0 +1,44 @@
+{
+  "_comment": "flux2 / flux2_distilled — авто-конфиг",
+  "devices": {
+    "generation": "cuda:0"
+  },
+  "model": {
+    "models_dir": "S:\\test\\models\\checkpoints",
+    "model_filename": "flux-2-klein-9b.safetensors",
+    "torch_dtype": "bfloat16",
+    "force_fp32": false,
+    "use_safetensors": true,
+    "add_watermark": false,
+    "model_type": "flux2"
+  },
+  "generation": {
+    "prompt": "A head-and-shoulders portrait of a young woman, soft window light from the left, neutral grey background, shot on 85mm lens, natural skin, sharp focus on the eyes.",
+    "negative_prompt": "",
+    "width": 1024,
+    "height": 1024,
+    "num_steps": 8,
+    "guidance_scale": 1.0,
+    "num_images": 1,
+    "seed": null
+  },
+  "scheduler": {
+    "type": "FlowMatchEulerDiscreteScheduler",
+    "use_dynamic_shifting": true,
+    "_note": "informational only"
+  },
+  "output": {
+    "output_dir": "S:/test/output",
+    "format": "PNG",
+    "quality": 100
+  },
+  "performance": {
+    "enable_xformers": false,
+    "enable_vae_slicing": true,
+    "enable_vae_tiling": false,
+    "enable_attention_slicing": false,
+    "enable_cpu_offload": false,
+    "enable_model_cpu_offload": false
+  },
+  "presets_file": ""
+}

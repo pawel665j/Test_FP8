@@ -75,7 +75,7 @@ uv venv .venv
 | Модель | GPU 0 | GPU 1 |
 |--------|-------|-------|
 | **FLUX.2 Klein** | ~9–10 GB (FP8 DiT) | ~8 GB (NF4 TE + VAE BF16) |
-| **Krea2 Turbo** | ~10 GB (FP8 DiT, W8A8 off) | ~10 GB (Qwen3-VL-4B + VAE BF16) |
+| **Krea2 Turbo** | ~10 GB (FP8 W8A8 DiT) | ~10 GB (Qwen3-VL-4B + VAE BF16) |
 
 Точная раскладка и декод VAE — в `docs/generation_flux2.md` и `docs/generation_krea2.md`.
 
@@ -211,7 +211,7 @@ S:/test/
 - **Steps (base):** нормализация поднимает `<20` шагов до 32; **CFG (base):** `≤1.0` поднимается до 4.0 (CFG с негативным промптом).
 - **Distilled:** CFG `>1.0` опускается до 1.0, шаги `>16` — до 8.
 - **Resolution:** 832×1152 по умолчанию (модель обучена на 1024).
-- **max_sequence_length:** 2048 по умолчанию; при превышении промпт обрезается с предупреждением.
+- **max_sequence_length:** 2048 по умолчанию (ключ `generation.max_sequence_length` читает генератор); при превышении промпт обрезается с предупреждением.
 
 ### Krea2 Turbo параметры
 
@@ -227,6 +227,7 @@ S:/test/
 ```
 
 - Turbo режим: 8 steps, CFG=0.0, mu=1.15; при `num_steps > 12` нормализация ставит 8.
+- **max_sequence_length:** 512 по умолчанию (родной лимит Krea2Pipeline); `generation.max_sequence_length` читает и передаёт в `encode_prompt` KreaGenerator. Значение 2048 проверено: TE начинает обрабатывать 2048 токенов и генерация 896×1280 замедляется с ~25.8 до ~37.4 с.
 - Вариант определяется: config → metadata (`krea2_is_distilled` / `is_distilled`) → `turbo` по умолчанию.
 
 ### CPU Workers — авто по железу

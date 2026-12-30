@@ -69,20 +69,22 @@ def _assign(net, key, t):
     return m
 
 def _k2_plain(m, x):
-    """Plain-путь: деквант веса на лету. Экзотика / CPU / fallback после ошибки."""
+    """Plain: деквант веса на лету. Экзотика / CPU / fallback после ошибки."""
     dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
     if x.dtype != dt:
         x = x.to(dt)
     wq = m.weight.to(dt)
     sc = m._k2_scale
     if sc is not None:
-        wq = wq * sc.to(dt)          # [N,1] и [N,K] броадкастятся сами
+        wq = wq * sc.to(dt)
     b = m.bias
     return F.linear(x, wq, b.to(dt) if b is not None else None)
 
 
 def _install(m, scale, w8a8):
-    """Режим — ОДИН раз при загрузке: tensor | row | naked | plain."""
+    """Режим один раз при загрузке: tensor | naked | fold | plain.
+    fold — per-output-channel скейл применяется ПОСЛЕ GEMM,
+    поэтому rowwise-кернел не нужен (sm_120 его не умеет)."""
     m.register_buffer("_k2_scale", scale)
     N, K = m.weight.shape
     mode = "plain"
@@ -91,8 +93,8 @@ def _install(m, scale, w8a8):
             mode = "naked"
         elif scale.numel() == 1:
             mode = "tensor"
-        elif scale.numel() == N:     # загрузчик уже reshapeнул в [N,1]
-            mode = "row"
+        elif scale.numel() == N:
+            mode = "fold"
     m._k2_mode = mode
     m._k2_w8a8 = mode != "plain"
 
@@ -100,38 +102,47 @@ def _install(m, scale, w8a8):
         m.forward = lambda x: _k2_plain(m, x)
         return
 
-    # scale_b готовим один раз, не на каждом forward
-    if mode == "row":
-        sb = scale.reshape(1, N).contiguous()   # [1,N] fp32 contiguous
-    elif mode == "tensor":
-        sb = scale.reshape(1)
-    else:  # naked
-        sb = torch.ones(1, device=m.weight.device, dtype=torch.float32)
-    m.register_buffer("_k2_sb", sb.float())
-    rowwise = mode == "row"
+    one = torch.ones(1, device=m.weight.device, dtype=torch.float32)
+    post = None
+    if mode == "tensor":
+        sb = scale.reshape(1).float().contiguous()
+    elif mode == "fold":
+        sb = one
+        post = scale.reshape(1, N).float().contiguous()   # [1,N] — жуёт и [N,1], и [1,N]
+    else:
+        sb = one
+    m.register_buffer("_k2_sb", sb)
+    m.register_buffer("_k2_post", post)   # None-буфер легален, .to()/park его пропускает
 
     def fwd(x):
         if m._k2_w8a8 and x.is_cuda:
-            w, dt = m.weight, x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
+            w = m.weight
+            dt = x.dtype if x.dtype in (torch.bfloat16, torch.float16) else torch.bfloat16
             try:
                 x2 = x.reshape(-1, K)
                 if not x2.is_contiguous():
                     x2 = x2.contiguous()
-                amax = (x2.abs().amax(dim=1, keepdim=True).float() if rowwise
-                        else x2.abs().amax().float().reshape(1))
-                sa = (amax / MAX8).clamp_min(1e-12)
+                sa = (x2.abs().amax().float() / MAX8).clamp_min(1e-12).reshape(1)
                 x8 = (x2 * (1.0 / sa).to(x2.dtype)).clamp(-MAX8, MAX8).to(torch.float8_e4m3fn)
-                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=m._k2_sb,
-                                     out_dtype=dt).reshape(*x.shape[:-1], N)
+                y = torch._scaled_mm(x8, w.t(), scale_a=sa, scale_b=m._k2_sb, out_dtype=dt)
+                if isinstance(y, tuple):
+                    y = y[0]
+                if m._k2_post is not None:
+                    y = y.mul_(m._k2_post.to(dt))   # in-place: не плодим второй [M,N]
+                y = y.reshape(*x.shape[:-1], N)
                 return y if m.bias is None else y + m.bias.to(dt)
             except Exception as e:
                 m._k2_w8a8 = False
                 m._k2_w8a8_err = f"{type(e).__name__}: {e}"
                 if not getattr(m, "_k2_err_logged", False):
                     m._k2_err_logged = True
-                    print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
+                    try:
+                        print(f"[w8a8 FAIL] {type(e).__name__}: {e}")
+                    except Exception:
+                        print(f"[w8a8 FAIL] {type(e).__name__}")   # ASCII, не умрёт на cp1251
         return _k2_plain(m, x)
     m.forward = fwd
+
 
 def _mv(o, d):
     if torch.is_tensor(o): return o.to(d, non_blocking=True)
