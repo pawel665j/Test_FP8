@@ -99,6 +99,7 @@ from config_defaults import MAX_MP, PRESETS, variant, default_max_seq
 from config_loader import load_config
 from ui_core import (fit_size, find_cfg, generation_fields_from_config, mp_text, over_mp,
                      normalize_generation_params, prepare_generation)
+from token_counter import counter_html
 NEG_VISIBLE = {"flux2": True, "krea2": False}
 W8A8_VISIBLE = {"flux2": False, "krea2": True}   # W8A8 только krea2; flux2 этот ключ не читает
 
@@ -465,6 +466,13 @@ CSS = """
   --block-border-color:#e0dbd0!important;--border-color-primary:#e0dbd0!important;
   --block-label-text-color:#777065!important;--body-text-color:#272420!important;--body-text-color-subdued:#777065!important;
   --neutral-100:#f7f5ef!important;--neutral-200:#ebe6dc!important;--neutral-300:#dcd6ca!important}
+.gradio-container .s-tokbox{width:100%!important;min-width:0!important;padding:0 2px 0 0!important;margin:0!important;border:none!important;background:transparent!important;box-shadow:none!important;font-size:10.5px!important;line-height:1.5!important;color:#777065!important;white-space:nowrap!important;text-align:right!important;overflow:visible!important}
+.gradio-container .s-tokbox .html-container,.gradio-container .s-tokbox .prose,.gradio-container .s-tokbox .wrap{margin:0!important;padding:0!important;width:auto!important;min-width:0!important;display:inline-block!important}
+.gradio-container .s-tokbox .hide{display:none!important}
+.s-tok{display:inline-block;font-size:10.5px;line-height:1.4;color:#777065;white-space:nowrap;font-family:-apple-system,"Segoe UI",sans-serif}
+.s-tok b{color:#17827f;font-family:"Cascadia Code",Consolas,monospace;font-weight:700}
+.s-tok.bad b{color:#c0392b}
+.s-tok.bad{color:#c0392b}
 input[type=range]{accent-color:#17827f!important}
 input[type=checkbox],input[type=radio]{accent-color:#17827f!important}
 .gradio-container a{color:#17827f!important}
@@ -546,6 +554,7 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     with gr.Row():
         with gr.Column(scale=1, min_width=390):
             prompt = gr.Textbox(label="Промпт", lines=4, placeholder="Опиши сцену…")
+            tok = gr.HTML(counter_html("", "", int(default_max_seq("flux2")), "flux2"), elem_classes=["s-tokbox"])
             neg = gr.Textbox(label="Негативный промпт", lines=2, visible=True)
             gr.HTML('<div class="s-lbl">Размер кадра</div>')
             with gr.Row(elem_classes=["s-presets"]):
@@ -666,6 +675,9 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
                 f["guidance_scale"], f["width"], f["height"], seed_val,
                 f["num_images"], mp_html(f["width"], f["height"], mt), ms)
 
+    def update_tokens(p_text, n_text, limit, mt):
+        return counter_html(p_text or "", n_text or "", int(limit or 0), mt or "flux2")
+
     def set_preset(idx, pw, ph, mt):
         vs = [gr.update(variant=("primary" if i == idx else "secondary")) for i in range(4)]
         return (pw, ph, mp_html(pw, ph, mt)) + tuple(vs)
@@ -697,6 +709,10 @@ with gr.Blocks(theme=theme, css=CSS, title="FP8 Simple") as demo:
     w.change(lambda ww, hh, mt: mp_html(ww, hh, mt), [w, h, mtype], [mp])
     h.change(lambda ww, hh, mt: mp_html(ww, hh, mt), [w, h, mtype], [mp])
     dice.click(lambda: -1, None, [seed])
+    prompt.change(update_tokens, [prompt, neg, max_seq, mtype], [tok])
+    neg.change(update_tokens, [prompt, neg, max_seq, mtype], [tok])
+    max_seq.change(update_tokens, [prompt, neg, max_seq, mtype], [tok])
+    mtype.change(update_tokens, [prompt, neg, max_seq, mtype], [tok])
     reuse.click(lambda s: int(s) if s is not None and int(s) >= 0 else gr.update(),
                 [last_seed], [seed])
     btn.click(generate,
